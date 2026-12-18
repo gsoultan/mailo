@@ -1,0 +1,55 @@
+[workspace]
+resolver = "2"
+members = [
+
+    "crates/mailo",
+    "crates/mailo-codec",
+    "crates/mailo-time",
+    "crates/mailo-addr",
+    "crates/mailo-mime",
+    "crates/mailo-dkim",
+
+
+]
+# Competitor comparisons pull in third-party crates; they never touch the
+# library's dependency tree.
+exclude = ["bench"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "Apache-2.0"
+repository = "https://github.com/gsoultan/mailo"
+
+# The only third-party crate the library may use: aws-lc-rs, for
+# cryptography, the same one kinetio-http already depends on.
+[workspace.dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+mailo-codec = { path = "crates/mailo-codec", version = "0.1.0" }
+mailo-time = { path = "crates/mailo-time", version = "0.1.0" }
+mailo-addr = { path = "crates/mailo-addr", version = "0.1.0" }
+mailo-mime = { path = "crates/mailo-mime", version = "0.1.0" }
+mailo-dkim = { path = "crates/mailo-dkim", version = "0.1.0" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+
+[profile.bench]
+lto = "fat"
+codegen-units = 1

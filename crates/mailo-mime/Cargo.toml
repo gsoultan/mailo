@@ -1,0 +1,17 @@
+[package]
+name = "mailo-mime"
+description = "Zero-allocation MIME message rendering and borrowed parsing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+mailo-codec.workspace = true
+mailo-addr.workspace = true
+mailo-time.workspace = true
+
+[lints]
+workspace = true

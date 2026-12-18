@@ -1,0 +1,18 @@
+[package]
+name = "mailo-dkim"
+description = "DKIM signing and verification (RFC 6376, RFC 8463)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+mailo-codec.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+aws-lc-rs.workspace = true
