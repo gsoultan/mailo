@@ -1,0 +1,21 @@
+[package]
+name = "mailo-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "mailo against gsmail and the Rust mail crates. Not part of the library's dependency tree."
+
+[workspace]
+
+[dependencies]
+mailo = { path = "../crates/mailo" }
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "dkim"] }
+mail-builder = "2"
+mail-parser = "1"
+mail-auth = "0.17"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+debug = false

@@ -1,0 +1,27 @@
+From: sender@example.com
+To: receiver@example.com
+Subject: Bench
+MIME-Version: 1.0
+Date: Fri, 18 Dec 2026 12:20:36 +0000
+Message-ID: <f9be80179d2f883bc270bd317eb90f2d@example.com>
+Content-Type: multipart/mixed; boundary=1018f961741841dc8802f72c2ba6b84415708859d92a80ccdbd68f5b6c93
+
+--1018f961741841dc8802f72c2ba6b84415708859d92a80ccdbd68f5b6c93
+Content-Transfer-Encoding: base64
+Content-Type: text/plain; charset="UTF-8"
+
+VGhpcyBpcyB0aGUgYm9keS4=
+--1018f961741841dc8802f72c2ba6b84415708859d92a80ccdbd68f5b6c93
+Content-Disposition: attachment; filename="a.txt"
+Content-Transfer-Encoding: base64
+Content-Type: application/octet-stream
+
+U29tZSBkYXRh
+--1018f961741841dc8802f72c2ba6b84415708859d92a80ccdbd68f5b6c93
+Content-Disposition: attachment; filename="b.txt"
+Content-Transfer-Encoding: base64
+Content-Type: application/octet-stream
+
+TW9yZSBkYXRh
+--1018f961741841dc8802f72c2ba6b84415708859d92a80ccdbd68f5b6c93--
+

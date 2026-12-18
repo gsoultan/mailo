@@ -1,0 +1,485 @@
+//! Encodings used by email: base64 (RFC 4648, MIME line-wrapped per RFC
+//! 2045), quoted-printable (RFC 2045) and hex.
+//!
+//! Every encoder appends to a caller-owned `Vec<u8>`. Reuse the vector and
+//! nothing allocates once it has grown to the largest message.
+#![forbid(unsafe_code)]
+#![cfg_attr(not(test), no_std)]
+
+extern crate alloc;
+
+use alloc::vec::Vec;
+
+/// The standard base64 alphabet.
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Maximum characters per encoded MIME line (RFC 2045 §6.8).
+pub const MIME_LINE: usize = 76;
+/// Input bytes that fill one MIME line exactly.
+const MIME_LINE_IN: usize = MIME_LINE / 4 * 3;
+
+#[inline(always)]
+fn b64(i: u32) -> u8 {
+    // `i & 63` is always in range; `get` lets the optimiser drop the check
+    // without an indexing panic path.
+    match B64.get((i & 63) as usize) {
+        Some(c) => *c,
+        None => b'=',
+    }
+}
+
+#[inline(always)]
+fn enc3(src: &[u8], dst: &mut [u8]) {
+    if let ([a, b, c, ..], [w, x, y, z, ..]) = (src, dst) {
+        let n = (u32::from(*a) << 16) | (u32::from(*b) << 8) | u32::from(*c);
+        *w = b64(n >> 18);
+        *x = b64(n >> 12);
+        *y = b64(n >> 6);
+        *z = b64(n);
+    }
+}
+
+/// Encode a whole multiple of 3 bytes, 6 at a time where possible.
+#[inline(always)]
+fn enc_full(src: &[u8], dst: &mut [u8]) {
+    let mut s = src.chunks_exact(6);
+    let mut d = dst.chunks_exact_mut(8);
+    for (si, di) in (&mut s).zip(&mut d) {
+        if let ([a, b, c, e, f, g], [o0, o1, o2, o3, o4, o5, o6, o7]) = (si, di) {
+            let n = (u64::from(*a) << 40)
+                | (u64::from(*b) << 32)
+                | (u64::from(*c) << 24)
+                | (u64::from(*e) << 16)
+                | (u64::from(*f) << 8)
+                | u64::from(*g);
+            *o0 = b64((n >> 42) as u32);
+            *o1 = b64((n >> 36) as u32);
+            *o2 = b64((n >> 30) as u32);
+            *o3 = b64((n >> 24) as u32);
+            *o4 = b64((n >> 18) as u32);
+            *o5 = b64((n >> 12) as u32);
+            *o6 = b64((n >> 6) as u32);
+            *o7 = b64(n as u32);
+        }
+    }
+    let rs = s.remainder();
+    let rd = d.into_remainder();
+    for (si, di) in rs.chunks_exact(3).zip(rd.chunks_exact_mut(4)) {
+        enc3(si, di);
+    }
+}
+
+/// Encode a final group of 1 or 2 bytes with padding.
+#[inline(always)]
+fn enc_tail(src: &[u8], dst: &mut [u8]) {
+    match (src, dst) {
+        ([a], [w, x, y, z, ..]) => {
+            let n = u32::from(*a) << 16;
+            *w = b64(n >> 18);
+            *x = b64(n >> 12);
+            *y = b'=';
+            *z = b'=';
+        }
+        ([a, b], [w, x, y, z, ..]) => {
+            let n = (u32::from(*a) << 16) | (u32::from(*b) << 8);
+            *w = b64(n >> 18);
+            *x = b64(n >> 12);
+            *y = b64(n >> 6);
+            *z = b'=';
+        }
+        _ => {}
+    }
+}
+
+/// Length of the base64 encoding of `n` bytes, without line breaks.
+#[inline]
+pub const fn base64_len(n: usize) -> usize {
+    n.div_ceil(3) * 4
+}
+
+/// Length of the MIME (76-column, CRLF) base64 encoding of `n` bytes,
+/// including a CRLF after the last line.
+#[inline]
+pub const fn base64_mime_len(n: usize) -> usize {
+    let chars = base64_len(n);
+    let lines = chars.div_ceil(MIME_LINE);
+    chars + lines * 2
+}
+
+/// Append the unwrapped base64 encoding of `src` to `out`.
+pub fn base64_encode(src: &[u8], out: &mut Vec<u8>) {
+    let start = out.len();
+    out.resize(start + base64_len(src.len()), 0);
+    let Some(dst) = out.get_mut(start..) else { return };
+    let full = src.len() / 3 * 3;
+    let (body, tail) = src.split_at(full);
+    let (dbody, dtail) = dst.split_at_mut(full / 3 * 4);
+    enc_full(body, dbody);
+    enc_tail(tail, dtail);
+}
+
+/// Append the MIME base64 encoding of `src` to `out`: lines of at most 76
+/// characters, each ended by CRLF (the last one too). Empty input appends
+/// nothing.
+pub fn base64_encode_mime(src: &[u8], out: &mut Vec<u8>) {
+    let start = out.len();
+    out.resize(start + base64_mime_len(src.len()), 0);
+    let Some(dst) = out.get_mut(start..) else { return };
+    let mut lines = dst.chunks_mut(MIME_LINE + 2);
+    for chunk in src.chunks(MIME_LINE_IN) {
+        let Some(line) = lines.next() else { return };
+        let full = chunk.len() / 3 * 3;
+        let (body, tail) = chunk.split_at(full);
+        let enc_len = base64_len(chunk.len());
+        let (text, crlf) = line.split_at_mut(enc_len);
+        let (dbody, dtail) = text.split_at_mut(full / 3 * 4);
+        enc_full(body, dbody);
+        enc_tail(tail, dtail);
+        if let [cr, lf, ..] = crlf {
+            *cr = b'\r';
+            *lf = b'\n';
+        }
+    }
+}
+
+/// Errors from the decoders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecodeError {
+    /// A byte outside the alphabet that is not whitespace.
+    InvalidByte(u8),
+    /// The input ended inside a group, or padding was misplaced.
+    InvalidLength,
+}
+
+impl core::fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            DecodeError::InvalidByte(b) => write!(f, "invalid byte 0x{b:02x} in encoded data"),
+            DecodeError::InvalidLength => f.write_str("truncated or misplaced padding in encoded data"),
+        }
+    }
+}
+
+const INV: u8 = 0xff;
+const WS: u8 = 0xfe;
+const PAD: u8 = 0xfd;
+
+// Evaluated at compile time: an out-of-range index is a build error, not
+// a runtime panic.
+#[allow(clippy::indexing_slicing)]
+const fn b64_decode_table() -> [u8; 256] {
+    let mut t = [INV; 256];
+    let mut i = 0;
+    while i < 64 {
+        t[B64[i] as usize] = i as u8;
+        i += 1;
+    }
+    t[b'\r' as usize] = WS;
+    t[b'\n' as usize] = WS;
+    t[b' ' as usize] = WS;
+    t[b'\t' as usize] = WS;
+    t[b'=' as usize] = PAD;
+    t
+}
+static B64_DEC: [u8; 256] = b64_decode_table();
+
+#[inline(always)]
+fn dec(b: u8) -> u8 {
+    match B64_DEC.get(b as usize) {
+        Some(v) => *v,
+        None => INV,
+    }
+}
+
+/// Append the decoding of base64 `src` to `out`. Whitespace and line breaks
+/// are skipped, as MIME bodies need. Missing final padding is accepted.
+pub fn base64_decode(src: &[u8], out: &mut Vec<u8>) -> Result<(), DecodeError> {
+    out.reserve(src.len() / 4 * 3 + 3);
+    let mut acc: u32 = 0;
+    let mut n = 0u32;
+    let mut pad = 0u32;
+    for &b in src {
+        let v = dec(b);
+        if v < 64 {
+            if pad > 0 {
+                return Err(DecodeError::InvalidLength);
+            }
+            acc = (acc << 6) | u32::from(v);
+            n += 1;
+            if n == 4 {
+                out.extend_from_slice(&[(acc >> 16) as u8, (acc >> 8) as u8, acc as u8]);
+                acc = 0;
+                n = 0;
+            }
+        } else if v == WS {
+            continue;
+        } else if v == PAD {
+            pad += 1;
+        } else {
+            return Err(DecodeError::InvalidByte(b));
+        }
+    }
+    match n {
+        0 => Ok(()),
+        2 => {
+            out.push((acc >> 4) as u8);
+            Ok(())
+        }
+        3 => {
+            out.extend_from_slice(&[(acc >> 10) as u8, (acc >> 2) as u8]);
+            Ok(())
+        }
+        _ => Err(DecodeError::InvalidLength),
+    }
+}
+
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
+#[inline(always)]
+fn nib(table: &[u8; 16], v: u8) -> u8 {
+    match table.get((v & 15) as usize) {
+        Some(c) => *c,
+        None => b'0',
+    }
+}
+
+/// Append lowercase hex of `src` to `out`.
+pub fn hex_encode(src: &[u8], out: &mut Vec<u8>) {
+    out.reserve(src.len() * 2);
+    for &b in src {
+        out.extend_from_slice(&[nib(HEX_LOWER, b >> 4), nib(HEX_LOWER, b)]);
+    }
+}
+
+#[inline]
+fn unhex(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Whether `b` can appear literally in a quoted-printable body line.
+#[inline]
+fn qp_literal(b: u8) -> bool {
+    matches!(b, b'!'..=b'<' | b'>'..=b'~' | b' ' | b'\t')
+}
+
+/// Append the quoted-printable encoding of `src` to `out` (RFC 2045 §6.7).
+/// CRLF and bare LF in the input are written as CRLF line breaks; lines are
+/// soft-wrapped at 76 columns; trailing whitespace is encoded.
+pub fn qp_encode(src: &[u8], out: &mut Vec<u8>) {
+    out.reserve(src.len() + src.len() / 16);
+    let mut col = 0usize;
+    let mut i = 0usize;
+    while let Some(&b) = src.get(i) {
+        if b == b'\r' && src.get(i + 1) == Some(&b'\n') {
+            out.extend_from_slice(b"\r\n");
+            col = 0;
+            i += 2;
+            continue;
+        }
+        if b == b'\n' {
+            out.extend_from_slice(b"\r\n");
+            col = 0;
+            i += 1;
+            continue;
+        }
+        let next = src.get(i + 1).copied();
+        let at_eol = matches!(next, None | Some(b'\r') | Some(b'\n'));
+        let literal = qp_literal(b) && !((b == b' ' || b == b'\t') && at_eol) && !(col == 0 && b == b'.');
+        let width = if literal { 1 } else { 3 };
+        if col + width > MIME_LINE - 1 {
+            out.extend_from_slice(b"=\r\n");
+            col = 0;
+        }
+        if literal {
+            out.push(b);
+        } else {
+            out.extend_from_slice(&[b'=', nib(HEX_UPPER, b >> 4), nib(HEX_UPPER, b)]);
+        }
+        col += width;
+        i += 1;
+    }
+}
+
+/// Append the decoding of quoted-printable `src` to `out`. Soft line breaks
+/// are removed; a malformed `=` escape is kept literally, as RFC 2045 §6.7
+/// recommends.
+pub fn qp_decode(src: &[u8], out: &mut Vec<u8>) {
+    out.reserve(src.len());
+    let mut i = 0usize;
+    while let Some(&b) = src.get(i) {
+        if b != b'=' {
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        match (src.get(i + 1), src.get(i + 2)) {
+            (Some(b'\r'), Some(b'\n')) => i += 3,
+            (Some(b'\n'), _) => i += 2,
+            (Some(&h), Some(&l)) => match (unhex(h), unhex(l)) {
+                (Some(h), Some(l)) => {
+                    out.push(h << 4 | l);
+                    i += 3;
+                }
+                _ => {
+                    out.push(b'=');
+                    i += 1;
+                }
+            },
+            _ => {
+                out.push(b'=');
+                i += 1;
+            }
+        }
+    }
+}
+
+pub mod words;
+
+/// Index of the first `needle` byte in `hay`, eight bytes at a time.
+#[inline]
+pub fn find_byte(needle: u8, hay: &[u8]) -> Option<usize> {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let pat = LO.wrapping_mul(u64::from(needle));
+    let mut chunks = hay.chunks_exact(8);
+    let mut base = 0usize;
+    for c in &mut chunks {
+        let mut w = [0u8; 8];
+        w.copy_from_slice(c);
+        let x = u64::from_le_bytes(w) ^ pat;
+        let found = x.wrapping_sub(LO) & !x & HI;
+        if found != 0 {
+            return Some(base + (found.trailing_zeros() / 8) as usize);
+        }
+        base += 8;
+    }
+    chunks.remainder().iter().position(|&b| b == needle).map(|i| base + i)
+}
+
+/// Index of the first occurrence of `needle` in `hay`.
+#[inline]
+pub fn find(needle: &[u8], hay: &[u8]) -> Option<usize> {
+    let (&first, rest) = needle.split_first()?;
+    let mut from = 0usize;
+    loop {
+        let tail = hay.get(from..)?;
+        let i = find_byte(first, tail)?;
+        let at = from + i;
+        if hay.get(at + 1..at + 1 + rest.len()) == Some(rest) {
+            return Some(at);
+        }
+        from = at + 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn enc(s: &[u8]) -> String {
+        let mut v = Vec::new();
+        base64_encode(s, &mut v);
+        String::from_utf8(v).unwrap_or_default()
+    }
+
+    #[test]
+    fn rfc4648_vectors() {
+        for (i, o) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")] {
+            assert_eq!(enc(i.as_bytes()), o);
+            let mut d = Vec::new();
+            assert_eq!(base64_decode(o.as_bytes(), &mut d), Ok(()));
+            assert_eq!(d, i.as_bytes());
+        }
+    }
+
+    #[test]
+    fn mime_wrapping_round_trips() {
+        for n in 0..400usize {
+            let data: Vec<u8> = (0..n).map(|i| (i * 7 + 3) as u8).collect();
+            let mut m = Vec::new();
+            base64_encode_mime(&data, &mut m);
+            assert_eq!(m.len(), base64_mime_len(n));
+            for line in m.split(|&b| b == b'\n') {
+                assert!(line.len() <= MIME_LINE + 1);
+            }
+            let mut d = Vec::new();
+            assert_eq!(base64_decode(&m, &mut d), Ok(()));
+            assert_eq!(d, data, "n={n}");
+            let mut plain = Vec::new();
+            base64_encode(&data, &mut plain);
+            let stripped: Vec<u8> = m.iter().copied().filter(|b| *b != b'\r' && *b != b'\n').collect();
+            assert_eq!(stripped, plain);
+        }
+    }
+
+    #[test]
+    fn decode_rejects_garbage() {
+        let mut d = Vec::new();
+        assert_eq!(base64_decode(b"Zm9v*", &mut d), Err(DecodeError::InvalidByte(b'*')));
+        assert_eq!(base64_decode(b"Z", &mut Vec::new()), Err(DecodeError::InvalidLength));
+        assert_eq!(base64_decode(b"Zg==Zg", &mut Vec::new()), Err(DecodeError::InvalidLength));
+    }
+
+    #[test]
+    fn qp_round_trip() {
+        let cases: [&[u8]; 5] = [
+            b"plain text",
+            "caf\u{e9} = 1 \r\nnext line \t\r\n".as_bytes(),
+            &[b'a'; 200],
+            b".leading dot\r\n.x",
+            &[0u8, 255, 61, 10, 13],
+        ];
+        for c in cases {
+            let mut e = Vec::new();
+            qp_encode(c, &mut e);
+            for line in e.split(|&b| b == b'\n') {
+                assert!(line.len() <= MIME_LINE + 1, "{:?}", String::from_utf8_lossy(line));
+            }
+            let mut d = Vec::new();
+            qp_decode(&e, &mut d);
+            let norm: Vec<u8> = {
+                let mut v = Vec::new();
+                let mut i = 0;
+                while i < c.len() {
+                    if c[i] == b'\r' && c.get(i + 1) == Some(&b'\n') {
+                        v.extend_from_slice(b"\r\n");
+                        i += 2;
+                    } else if c[i] == b'\n' {
+                        v.extend_from_slice(b"\r\n");
+                        i += 1;
+                    } else {
+                        v.push(c[i]);
+                        i += 1;
+                    }
+                }
+                v
+            };
+            assert_eq!(d, norm);
+        }
+    }
+
+    #[test]
+    fn find_bytes() {
+        let h = b"abcdefghijklmnopqrstuvwxyz--boundary\n";
+        for (i, &c) in h.iter().enumerate() {
+            assert_eq!(find_byte(c, h), h.iter().position(|&x| x == c), "{i}");
+        }
+        assert_eq!(find_byte(b'!', h), None);
+        assert_eq!(find(b"--bound", h), Some(26));
+        assert_eq!(find(b"zz", h), None);
+        assert_eq!(find(b"", h), None);
+    }
+
+    #[test]
+    fn hex() {
+        let mut v = Vec::new();
+        hex_encode(&[0, 0xab, 0xff], &mut v);
+        assert_eq!(v, b"00abff");
+    }
+}
