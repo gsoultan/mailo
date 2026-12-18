@@ -286,7 +286,7 @@ fn main() {
             case: "64 KB".into(),
             lib: "mailo",
             r: res,
-            note: "scalar, no SIMD yet",
+            note: "AVX2 here; SSSE3 or NEON elsewhere",
         });
     }
 
