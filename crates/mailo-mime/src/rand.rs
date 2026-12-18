@@ -1,7 +1,7 @@
 //! Random bytes for Message-IDs and boundaries, fetched from the system
 //! generator in batches so a message costs no system call.
 
-const POOL: usize = 512;
+const POOL: usize = 2048;
 
 pub(crate) struct Pool {
     buf: [u8; POOL],
@@ -44,10 +44,7 @@ impl Pool {
         use std::sync::atomic::{AtomicU64, Ordering};
         static CTR: AtomicU64 = AtomicU64::new(0);
         let mut seed = [0u8; 32];
-        let t = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         if let Some(s) = seed.get_mut(..16) {
             s.copy_from_slice(&t.to_le_bytes());
         }

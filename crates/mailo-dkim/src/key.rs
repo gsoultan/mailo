@@ -23,6 +23,7 @@ impl core::fmt::Debug for PrivateKey {
 
 /// Why a key could not be loaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum KeyError {
     /// No PEM block, or a block of an unsupported type.
     NotPem,
@@ -43,7 +44,7 @@ impl core::fmt::Display for KeyError {
     }
 }
 
-impl std::error::Error for KeyError {}
+impl core::error::Error for KeyError {}
 
 /// Find the first `-----BEGIN <label>-----` block and decode its body.
 fn pem_block(pem: &[u8]) -> Result<(&[u8], Vec<u8>), KeyError> {

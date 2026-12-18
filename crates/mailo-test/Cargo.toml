@@ -1,0 +1,14 @@
+[package]
+name = "mailo-test"
+description = "Fake SMTP / IMAP / POP3 servers on kinetio, provider mocks on the kinetio-http server, conformance suite every sender runs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -12,6 +12,7 @@ use mailo_codec::words;
 
 /// Why an address was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AddrError {
     /// Nothing but whitespace.
     Empty,
@@ -34,6 +35,8 @@ impl core::fmt::Display for AddrError {
         })
     }
 }
+
+impl core::error::Error for AddrError {}
 
 /// A mailbox, borrowed from the input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,12 +79,43 @@ impl<'a> Address<'a> {
 
 #[inline]
 fn is_atext(c: u8) -> bool {
-    c.is_ascii_alphanumeric()
-        || matches!(
-            c,
-            b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'/' | b'=' | b'?' | b'^' | b'_' | b'`' | b'{' | b'|' | b'}' | b'~'
-        )
+    ATEXT.get(usize::from(c)).copied().unwrap_or(false)
 }
+
+/// RFC 5322 `atext`, as a table so the hot loops do one load per byte.
+// Built at compile time: an out-of-range index fails the build.
+#[allow(clippy::indexing_slicing)]
+static ATEXT: [bool; 256] = {
+    let mut t = [false; 256];
+    let mut i = 0;
+    while i < 256 {
+        let c = i as u8;
+        t[i] = c.is_ascii_alphanumeric()
+            || matches!(
+                c,
+                b'!' | b'#'
+                    | b'$'
+                    | b'%'
+                    | b'&'
+                    | b'\''
+                    | b'*'
+                    | b'+'
+                    | b'-'
+                    | b'/'
+                    | b'='
+                    | b'?'
+                    | b'^'
+                    | b'_'
+                    | b'`'
+                    | b'{'
+                    | b'|'
+                    | b'}'
+                    | b'~'
+            );
+        i += 1;
+    }
+    t
+};
 
 #[inline]
 fn is_illegal(c: u8) -> bool {
@@ -330,7 +364,12 @@ pub fn write(name: &str, email: &str, out: &mut Vec<u8>) -> Result<(), AddrError
 /// Parse `input` (any form [`parse`] accepts) and append it in canonical
 /// header form. The equivalent of gsmail's `FormatAddress`. `scratch` and
 /// `scratch2` are reused between calls.
-pub fn format_into(input: &str, out: &mut Vec<u8>, scratch: &mut Vec<u8>, scratch2: &mut Vec<u8>) -> Result<(), AddrError> {
+pub fn format_into(
+    input: &str,
+    out: &mut Vec<u8>,
+    scratch: &mut Vec<u8>,
+    scratch2: &mut Vec<u8>,
+) -> Result<(), AddrError> {
     let a = parse(input)?;
     if a.name.is_empty() {
         out.extend_from_slice(a.email.as_bytes());

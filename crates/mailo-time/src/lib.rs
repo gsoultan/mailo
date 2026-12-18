@@ -73,9 +73,8 @@ pub const fn to_unix(dt: &DateTime) -> i64 {
 }
 
 const DAYS: [&[u8; 3]; 7] = [b"Sun", b"Mon", b"Tue", b"Wed", b"Thu", b"Fri", b"Sat"];
-const MONTHS: [&[u8; 3]; 12] = [
-    b"Jan", b"Feb", b"Mar", b"Apr", b"May", b"Jun", b"Jul", b"Aug", b"Sep", b"Oct", b"Nov", b"Dec",
-];
+const MONTHS: [&[u8; 3]; 12] =
+    [b"Jan", b"Feb", b"Mar", b"Apr", b"May", b"Jun", b"Jul", b"Aug", b"Sep", b"Oct", b"Nov", b"Dec"];
 
 #[inline]
 fn two(v: u8) -> [u8; 2] {
@@ -97,15 +96,10 @@ pub fn write_rfc5322(secs: i64, out: &mut [u8; RFC5322_LEN]) -> usize {
     let [h0, h1] = two(dt.hour);
     let [m0, m1] = two(dt.minute);
     let [s0, s1] = two(dt.second);
-    let y = [
-        b'0' + (y / 1000) as u8,
-        b'0' + (y / 100 % 10) as u8,
-        b'0' + (y / 10 % 10) as u8,
-        b'0' + (y % 10) as u8,
-    ];
+    let y = [b'0' + (y / 1000) as u8, b'0' + (y / 100 % 10) as u8, b'0' + (y / 10 % 10) as u8, b'0' + (y % 10) as u8];
     *out = [
-        wd[0], wd[1], wd[2], b',', b' ', d0, d1, b' ', mo[0], mo[1], mo[2], b' ', y[0], y[1], y[2], y[3],
-        b' ', h0, h1, b':', m0, m1, b':', s0, s1, b' ', b'+', b'0', b'0', b'0', b'0',
+        wd[0], wd[1], wd[2], b',', b' ', d0, d1, b' ', mo[0], mo[1], mo[2], b' ', y[0], y[1], y[2], y[3], b' ', h0, h1,
+        b':', m0, m1, b':', s0, s1, b' ', b'+', b'0', b'0', b'0', b'0',
     ];
     RFC5322_LEN
 }
@@ -124,7 +118,18 @@ pub fn write_amz_date(secs: i64, out: &mut [u8; 16]) {
         b'0' + (y / 100 % 10) as u8,
         b'0' + (y / 10 % 10) as u8,
         b'0' + (y % 10) as u8,
-        mo0, mo1, d0, d1, b'T', h0, h1, m0, m1, s0, s1, b'Z',
+        mo0,
+        mo1,
+        d0,
+        d1,
+        b'T',
+        h0,
+        h1,
+        m0,
+        m1,
+        s0,
+        s1,
+        b'Z',
     ];
 }
 
@@ -183,11 +188,7 @@ impl<'a> Cursor<'a> {
             v = v * 10 + u32::from(c - b'0');
             self.i += 1;
         }
-        if self.i - start < min {
-            None
-        } else {
-            Some(v)
-        }
+        if self.i - start < min { None } else { Some(v) }
     }
     fn word(&mut self) -> &'a [u8] {
         let start = self.i;

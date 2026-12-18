@@ -21,3 +21,7 @@ For the gsmail side, run this in a gsmail checkout:
 ```sh
 go test -run XXX -bench 'RenderMessage|WithMessage|FormatAddresses|WriteMIMEBase64|SignDKIM100KB|ParseRawEmail' -benchmem -count 5 .
 ```
+
+`examples/prof_headers.rs` and `examples/prof_parse.rs` are small drivers
+for profiling with `valgrind --tool=callgrind` (build with
+`CARGO_PROFILE_RELEASE_DEBUG=true`).

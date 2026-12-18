@@ -51,9 +51,9 @@ fn bench<F: FnMut()>(mut f: F) -> Res {
         warm += 1;
     }
     let per = t.elapsed().as_nanos() as f64 / warm as f64;
-    let iters = ((150_000_000.0 / per) as u64).max(3);
+    let iters = ((20_000_000.0 / per) as u64).max(3);
     let mut samples = Vec::new();
-    for _ in 0..7 {
+    for _ in 0..25 {
         let t = Instant::now();
         for _ in 0..iters {
             f();
@@ -67,7 +67,7 @@ fn bench<F: FnMut()>(mut f: F) -> Res {
         f();
     }
     let (a1, b1) = (ALLOCS.load(Ordering::Relaxed), BYTES.load(Ordering::Relaxed));
-    Res { ns: samples[3], allocs: (a1 - a0) as f64 / n as f64, bytes: (b1 - b0) as f64 / n as f64 }
+    Res { ns: samples[0], allocs: (a1 - a0) as f64 / n as f64, bytes: (b1 - b0) as f64 / n as f64 }
 }
 
 struct Row {
@@ -105,7 +105,13 @@ fn render_cases(rows: &mut Vec<Row>, group: &'static str, case: String, nh: usiz
     let res = bench(|| {
         black_box(r2.render(black_box(&e)).map(<[u8]>::to_vec).unwrap_or_default());
     });
-    rows.push(Row { group, case: case.clone(), lib: "mailo, owned Vec", r: res, note: "fresh Vec per message, like gsmail RenderMessage" });
+    rows.push(Row {
+        group,
+        case: case.clone(),
+        lib: "mailo, owned Vec",
+        r: res,
+        note: "fresh Vec per message, like gsmail RenderMessage",
+    });
     if !competitors {
         return;
     }
@@ -122,11 +128,22 @@ fn render_cases(rows: &mut Vec<Row>, group: &'static str, case: String, nh: usiz
             b = b.raw_header(HeaderValue::new(HeaderName::new_from_ascii(n.clone()).unwrap(), v.clone()));
         }
         let m = b
-            .singlepart(SinglePart::builder().header(ContentType::TEXT_PLAIN).header(ContentTransferEncoding::Base64).body(body_s.clone()))
+            .singlepart(
+                SinglePart::builder()
+                    .header(ContentType::TEXT_PLAIN)
+                    .header(ContentTransferEncoding::Base64)
+                    .body(body_s.clone()),
+            )
             .unwrap();
         black_box(m.formatted());
     });
-    rows.push(Row { group, case: case.clone(), lib: "lettre 0.11", r: res, note: "build + format: a lettre Message is built per send" });
+    rows.push(Row {
+        group,
+        case: case.clone(),
+        lib: "lettre 0.11",
+        r: res,
+        note: "build + format: a lettre Message is built per send",
+    });
     let mut out = Vec::new();
     let res = bench(|| {
         use mail_builder::mime::MimePart;
@@ -143,7 +160,13 @@ fn render_cases(rows: &mut Vec<Row>, group: &'static str, case: String, nh: usiz
         b.write_to(&mut out).unwrap();
         black_box(out.len());
     });
-    rows.push(Row { group, case, lib: "mail-builder 2.0", r: res, note: "build + write into a reused Vec; picks its own transfer encoding" });
+    rows.push(Row {
+        group,
+        case,
+        lib: "mail-builder 2.0",
+        r: res,
+        note: "build + write into a reused Vec; picks its own transfer encoding",
+    });
 }
 
 /// The `privateKey` OCTET STRING inside a PKCS#8 RSA key: its PKCS#1 form,
@@ -258,7 +281,13 @@ fn main() {
             codec::base64_encode_mime(black_box(&data), &mut out);
             black_box(out.len());
         });
-        rows.push(Row { group: "Base64, MIME-wrapped", case: "64 KB".into(), lib: "mailo", r: res, note: "scalar, no SIMD yet" });
+        rows.push(Row {
+            group: "Base64, MIME-wrapped",
+            case: "64 KB".into(),
+            lib: "mailo",
+            r: res,
+            note: "scalar, no SIMD yet",
+        });
     }
 
     // gsmail BenchmarkParseRawEmail / BenchmarkParseRawEmailMultipart
@@ -268,9 +297,21 @@ fn main() {
         let mut x = mime::Extracted::new();
         let res = bench(|| {
             x.read(black_box(raw)).unwrap();
-            black_box((x.from().len(), x.subject().len(), x.to().count(), x.text().len(), x.attachments().map(|a| a.data.len()).sum::<usize>()));
+            black_box((
+                x.from().len(),
+                x.subject().len(),
+                x.to().count(),
+                x.text().len(),
+                x.attachments().map(|a| a.data.len()).sum::<usize>(),
+            ));
         });
-        rows.push(Row { group: "Parse", case: case.into(), lib: "mailo", r: res, note: "decodes every field and attachment" });
+        rows.push(Row {
+            group: "Parse",
+            case: case.into(),
+            lib: "mailo",
+            r: res,
+            note: "decodes every field and attachment",
+        });
         let parser = mail_parser::MessageParser::default();
         let res = bench(|| {
             let m = parser.parse(black_box(raw.as_slice())).unwrap();
@@ -296,7 +337,10 @@ fn main() {
     };
     let rsa = aws_lc_rs::signature::RsaKeyPair::generate(aws_lc_rs::rsa::KeySize::Rsa2048).unwrap();
     let rsa_pkcs8 = rsa.as_der().unwrap().as_ref().to_vec();
-    let ed_pkcs8 = aws_lc_rs::signature::Ed25519KeyPair::generate_pkcs8(&aws_lc_rs::rand::SystemRandom::new()).unwrap().as_ref().to_vec();
+    let ed_pkcs8 = aws_lc_rs::signature::Ed25519KeyPair::generate_pkcs8(&aws_lc_rs::rand::SystemRandom::new())
+        .unwrap()
+        .as_ref()
+        .to_vec();
     let now = 1_797_596_436;
     {
         let key = dkim::PrivateKey::from_pkcs8_der(&rsa_pkcs8).unwrap();
@@ -307,11 +351,20 @@ fn main() {
             s.sign_into(black_box(&raw), now, &mut out).unwrap();
             black_box(out.len());
         });
-        rows.push(Row { group: "DKIM sign, 100 KB", case: "RSA-2048".into(), lib: "mailo", r: res, note: "aws-lc; output = signature + message" });
+        rows.push(Row {
+            group: "DKIM sign, 100 KB",
+            case: "RSA-2048".into(),
+            lib: "mailo",
+            r: res,
+            note: "aws-lc; output = signature + message",
+        });
 
         #[allow(deprecated)]
         let k = mail_auth::crypto::RsaKey::<mail_auth::crypto::Sha256>::from_pkcs8_der(&rsa_pkcs8).unwrap();
-        let signer = mail_auth::dkim::DkimSigner::from_key(k).domain("example.com").selector("s1").headers(["From", "To", "Subject"]);
+        let signer = mail_auth::dkim::DkimSigner::from_key(k)
+            .domain("example.com")
+            .selector("s1")
+            .headers(["From", "To", "Subject"]);
         let mut out2 = Vec::new();
         let res = bench(|| {
             let sig = signer.sign(black_box(&raw)).unwrap();
@@ -320,10 +373,17 @@ fn main() {
             out2.extend_from_slice(&raw);
             black_box(out2.len());
         });
-        rows.push(Row { group: "DKIM sign, 100 KB", case: "RSA-2048".into(), lib: "mail-auth 0.17", r: res, note: "aws-lc" });
+        rows.push(Row {
+            group: "DKIM sign, 100 KB",
+            case: "RSA-2048".into(),
+            lib: "mail-auth 0.17",
+            r: res,
+            note: "aws-lc",
+        });
 
         let pkcs1 = pem("RSA PRIVATE KEY", &pkcs8_to_pkcs1(&rsa_pkcs8));
-        let lk = lettre::message::dkim::DkimSigningKey::new(&pkcs1, lettre::message::dkim::DkimSigningAlgorithm::Rsa).unwrap();
+        let lk = lettre::message::dkim::DkimSigningKey::new(&pkcs1, lettre::message::dkim::DkimSigningAlgorithm::Rsa)
+            .unwrap();
         let cfg = lettre::message::dkim::DkimConfig::default_config("s1".into(), "example.com".into(), lk);
         let split = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
         let body = String::from_utf8(raw[split..].to_vec()).unwrap();
@@ -339,7 +399,13 @@ fn main() {
             m.sign(&cfg);
             black_box(m.formatted().len());
         });
-        rows.push(Row { group: "DKIM sign, 100 KB", case: "RSA-2048".into(), lib: "lettre 0.11", r: res, note: "RustCrypto rsa; includes Message clone + format" });
+        rows.push(Row {
+            group: "DKIM sign, 100 KB",
+            case: "RSA-2048".into(),
+            lib: "lettre 0.11",
+            r: res,
+            note: "RustCrypto rsa; includes Message clone + format",
+        });
     }
     {
         let key = dkim::PrivateKey::from_pkcs8_der(&ed_pkcs8).unwrap();
@@ -352,7 +418,10 @@ fn main() {
         });
         rows.push(Row { group: "DKIM sign, 100 KB", case: "Ed25519".into(), lib: "mailo", r: res, note: "RFC 8463" });
         let k = mail_auth::crypto::Ed25519Key::from_pkcs8_maybe_unchecked_der(&ed_pkcs8).unwrap();
-        let signer = mail_auth::dkim::DkimSigner::from_key(k).domain("example.com").selector("s1").headers(["From", "To", "Subject"]);
+        let signer = mail_auth::dkim::DkimSigner::from_key(k)
+            .domain("example.com")
+            .selector("s1")
+            .headers(["From", "To", "Subject"]);
         let mut out2 = Vec::new();
         let res = bench(|| {
             let sig = signer.sign(black_box(&raw)).unwrap();

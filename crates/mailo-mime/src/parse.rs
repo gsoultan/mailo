@@ -3,7 +3,7 @@
 use core::ops::Range;
 
 use mailo_addr as addr;
-use mailo_codec::{base64_decode, find, find_byte, qp_decode, words, DecodeError};
+use mailo_codec::{DecodeError, base64_decode, find, find_byte, qp_decode, words};
 
 /// Deepest multipart nesting [`Extracted`] follows. Deeper parts are
 /// skipped, so a hostile message can't exhaust the stack.
@@ -11,6 +11,7 @@ pub const MAX_DEPTH: usize = 16;
 
 /// Why a message could not be parsed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ParseError {
     /// The first line is not a header field.
     NotAMessage,
@@ -30,13 +31,84 @@ impl core::fmt::Display for ParseError {
     }
 }
 
-impl std::error::Error for ParseError {}
+impl core::error::Error for ParseError {}
 
 /// A message or MIME part: its header block and body, borrowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Message<'a> {
     header: &'a [u8],
     body: &'a [u8],
+}
+
+/// The header fields mailo reads most, found in one pass over the header
+/// block. The first occurrence of each wins, like [`Message::header`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Fields<'a> {
+    /// `From`.
+    pub from: Option<&'a [u8]>,
+    /// `To`.
+    pub to: Option<&'a [u8]>,
+    /// `Cc`.
+    pub cc: Option<&'a [u8]>,
+    /// `Reply-To`.
+    pub reply_to: Option<&'a [u8]>,
+    /// `Subject`.
+    pub subject: Option<&'a [u8]>,
+    /// `Content-Type`.
+    pub content_type: Option<&'a [u8]>,
+    /// `Content-Disposition`.
+    pub disposition: Option<&'a [u8]>,
+    /// `Content-Transfer-Encoding`.
+    pub encoding: Option<&'a [u8]>,
+    /// `Content-ID`.
+    pub content_id: Option<&'a [u8]>,
+}
+
+impl<'a> Fields<'a> {
+    fn set(&mut self, h: Header<'a>) {
+        let n = h.name;
+        let slot = match n.len() {
+            2 if n.eq_ignore_ascii_case(b"to") => &mut self.to,
+            2 if n.eq_ignore_ascii_case(b"cc") => &mut self.cc,
+            4 if n.eq_ignore_ascii_case(b"from") => &mut self.from,
+            7 if n.eq_ignore_ascii_case(b"subject") => &mut self.subject,
+            8 if n.eq_ignore_ascii_case(b"reply-to") => &mut self.reply_to,
+            10 if n.eq_ignore_ascii_case(b"content-id") => &mut self.content_id,
+            12 if n.eq_ignore_ascii_case(b"content-type") => &mut self.content_type,
+            19 if n.eq_ignore_ascii_case(b"content-disposition") => &mut self.disposition,
+            25 if n.eq_ignore_ascii_case(b"content-transfer-encoding") => &mut self.encoding,
+            _ => return,
+        };
+        if slot.is_none() {
+            *slot = Some(h.value);
+        }
+    }
+
+    /// `Content-Type`, defaulting to `text/plain`.
+    pub fn content_type(&self) -> ContentType<'a> {
+        content_type_of(self.content_type)
+    }
+
+    /// `Content-Disposition`, if present.
+    pub fn disposition(&self) -> Option<ContentType<'a>> {
+        self.disposition.map(ContentType::parse)
+    }
+}
+
+fn content_type_of(v: Option<&[u8]>) -> ContentType<'_> {
+    match v {
+        Some(v) if !v.is_empty() => ContentType::parse(v),
+        _ => ContentType { value: b"text/plain", params: &[] },
+    }
+}
+
+fn encoding_of(v: Option<&[u8]>) -> Encoding {
+    match v.map(trim) {
+        Some(v) if v.eq_ignore_ascii_case(b"base64") => Encoding::Base64,
+        Some(v) if v.eq_ignore_ascii_case(b"quoted-printable") => Encoding::QuotedPrintable,
+        _ => Encoding::Identity,
+    }
 }
 
 /// One header field. `value` is as written: leading whitespace removed,
@@ -86,7 +158,10 @@ fn split(raw: &[u8]) -> Message<'_> {
         }
         let (len, content) = line(rest);
         if content == 0 {
-            return Message { header: raw.get(..pos).unwrap_or_default(), body: raw.get(pos + len..).unwrap_or_default() };
+            return Message {
+                header: raw.get(..pos).unwrap_or_default(),
+                body: raw.get(pos + len..).unwrap_or_default(),
+            };
         }
         pos += len;
     }
@@ -154,7 +229,10 @@ pub struct ContentType<'a> {
 impl<'a> ContentType<'a> {
     fn parse(raw: &'a [u8]) -> ContentType<'a> {
         match find_byte(b';', raw) {
-            Some(i) => ContentType { value: trim(raw.get(..i).unwrap_or_default()), params: raw.get(i + 1..).unwrap_or_default() },
+            Some(i) => ContentType {
+                value: trim(raw.get(..i).unwrap_or_default()),
+                params: raw.get(i + 1..).unwrap_or_default(),
+            },
             None => ContentType { value: trim(raw), params: &[] },
         }
     }
@@ -241,10 +319,17 @@ impl<'a> Message<'a> {
 
     /// `Content-Type`, defaulting to `text/plain`.
     pub fn content_type(&self) -> ContentType<'a> {
-        match self.header("content-type") {
-            Some(v) if !v.is_empty() => ContentType::parse(v),
-            _ => ContentType { value: b"text/plain", params: &[] },
+        content_type_of(self.header("content-type"))
+    }
+
+    /// The common header fields, in one pass. Prefer this to several
+    /// [`header`](Self::header) calls, which each scan the whole block.
+    pub fn fields(&self) -> Fields<'a> {
+        let mut f = Fields::default();
+        for h in self.headers().flatten() {
+            f.set(h);
         }
+        f
     }
 
     /// `Content-Disposition`, if present.
@@ -252,17 +337,13 @@ impl<'a> Message<'a> {
         self.header("content-disposition").map(ContentType::parse)
     }
 
-    fn encoding(&self) -> Encoding {
-        match self.header("content-transfer-encoding").map(trim) {
-            Some(v) if v.eq_ignore_ascii_case(b"base64") => Encoding::Base64,
-            Some(v) if v.eq_ignore_ascii_case(b"quoted-printable") => Encoding::QuotedPrintable,
-            _ => Encoding::Identity,
-        }
-    }
-
     /// Append the body with its transfer encoding removed.
     pub fn decode_body(&self, out: &mut Vec<u8>) -> Result<(), ParseError> {
-        match self.encoding() {
+        self.decode_body_with(encoding_of(self.header("content-transfer-encoding")), out)
+    }
+
+    fn decode_body_with(&self, enc: Encoding, out: &mut Vec<u8>) -> Result<(), ParseError> {
+        match enc {
             Encoding::Base64 => base64_decode(self.body, out).map_err(ParseError::Decode),
             Encoding::QuotedPrintable => {
                 qp_decode(self.body, out);
@@ -289,20 +370,29 @@ impl<'a> Message<'a> {
     /// (RFC 2231) or `filename`, else `Content-Type` `name`, decoded to
     /// UTF-8. Returns whether there was one.
     pub fn filename_into(&self, out: &mut Vec<u8>, scratch: &mut Vec<u8>, scratch2: &mut Vec<u8>) -> bool {
-        let disp = self.disposition();
-        if let Some(v) = disp.and_then(|d| d.param("filename*")) {
-            rfc2231_decode(v, out);
-            return true;
+        filename_of(self.disposition(), self.content_type(), out, scratch, scratch2)
+    }
+}
+
+fn filename_of(
+    disp: Option<ContentType<'_>>,
+    ct: ContentType<'_>,
+    out: &mut Vec<u8>,
+    scratch: &mut Vec<u8>,
+    scratch2: &mut Vec<u8>,
+) -> bool {
+    if let Some(v) = disp.and_then(|d| d.param("filename*")) {
+        rfc2231_decode(v, out);
+        return true;
+    }
+    let plain = disp.and_then(|d| d.param("filename")).or_else(|| ct.param("name"));
+    match plain {
+        Some(v) => {
+            unescape_into(v, scratch);
+            words::decode_header(scratch, out, scratch2);
+            true
         }
-        let plain = disp.and_then(|d| d.param("filename")).or_else(|| self.content_type().param("name"));
-        match plain {
-            Some(v) => {
-                unescape_into(v, scratch);
-                words::decode_header(scratch, out, scratch2);
-                true
-            }
-            None => false,
-        }
+        None => false,
     }
 }
 
@@ -500,16 +590,17 @@ impl Extracted {
         self.body_text = None;
         self.body_html = None;
         let m = parse(raw)?;
-        self.from = self.decoded(m.header("from"));
-        self.subject = self.decoded(m.header("subject"));
-        self.reply_to = self.decoded(m.header("reply-to"));
+        let f = m.fields();
+        self.from = self.decoded(f.from);
+        self.subject = self.decoded(f.subject);
+        self.reply_to = self.decoded(f.reply_to);
         let mut to = core::mem::take(&mut self.to);
-        self.addresses(m.header("to"), &mut to);
+        self.addresses(f.to, &mut to);
         self.to = to;
         let mut cc = core::mem::take(&mut self.cc);
-        self.addresses(m.header("cc"), &mut cc);
+        self.addresses(f.cc, &mut cc);
         self.cc = cc;
-        self.walk(m, 0)
+        self.walk(m, f, 0)
     }
 
     fn decoded(&mut self, v: Option<&[u8]>) -> Range<usize> {
@@ -524,11 +615,18 @@ impl Extracted {
     fn addresses(&mut self, v: Option<&[u8]>, list: &mut Vec<(Range<usize>, Range<usize>)>) {
         let Some(v) = v else { return };
         // Unfold, then split; names are decoded after splitting (RFC 2047
-        // §5: encoded-words may hold commas).
-        self.scratch2.clear();
-        self.scratch2.extend(v.iter().copied().filter(|&c| c != b'\r' && c != b'\n'));
-        let unfolded = core::mem::take(&mut self.scratch2);
-        let s = match core::str::from_utf8(&unfolded) {
+        // §5: encoded-words may hold commas). Most values are one line, so
+        // only copy when there is a fold to remove.
+        let folded = find_byte(b'\n', v).is_some() || find_byte(b'\r', v).is_some();
+        // Taken out of `self` so `self.text` can grow while `s` borrows it;
+        // always put back below, so its capacity is kept.
+        let mut unfolded = core::mem::take(&mut self.scratch2);
+        unfolded.clear();
+        if folded {
+            unfolded.extend(v.iter().copied().filter(|&c| c != b'\r' && c != b'\n'));
+        }
+        let bytes = if folded { unfolded.as_slice() } else { v };
+        let s = match core::str::from_utf8(bytes) {
             Ok(s) => s,
             Err(_) => {
                 self.scratch2 = unfolded;
@@ -547,30 +645,31 @@ impl Extracted {
         self.scratch2 = unfolded;
     }
 
-    fn walk(&mut self, m: Message<'_>, depth: usize) -> Result<(), ParseError> {
-        let ct = m.content_type();
+    fn walk(&mut self, m: Message<'_>, f: Fields<'_>, depth: usize) -> Result<(), ParseError> {
+        let ct = f.content_type();
         if ct.is_multipart() {
             if depth >= MAX_DEPTH {
                 return Ok(());
             }
             for p in m.parts() {
-                self.walk(p, depth + 1)?;
+                self.walk(p, p.fields(), depth + 1)?;
             }
             return Ok(());
         }
-        let disp = m.disposition();
+        let disp = f.disposition();
+        let enc = encoding_of(f.encoding);
         let is_attachment = disp.is_some_and(|d| d.is("attachment"));
         self.scratch.clear();
         let mut name = core::mem::take(&mut self.scratch);
         let mut s2 = core::mem::take(&mut self.scratch2);
-        let has_name = m.filename_into(&mut name, &mut s2, &mut self.scratch3);
+        let has_name = filename_of(disp, ct, &mut name, &mut s2, &mut self.scratch3);
         self.scratch2 = s2;
         let is_text = ct.is("text/plain") || ct.is("text/html");
         if !is_attachment && !has_name && is_text {
             let slot_free = if ct.is("text/html") { self.body_html.is_none() } else { self.body_text.is_none() };
             if slot_free {
                 let d0 = self.data.len();
-                m.decode_body(&mut self.data)?;
+                m.decode_body_with(enc, &mut self.data)?;
                 let r = Some(d0..self.data.len());
                 if ct.is("text/html") {
                     self.body_html = r;
@@ -591,7 +690,7 @@ impl Extracted {
         sanitize_tail(&mut self.text, c0);
         let content_type = c0..self.text.len();
         let i0 = self.text.len();
-        if let Some(cid) = m.header("content-id") {
+        if let Some(cid) = f.content_id {
             let cid = trim(cid);
             let cid = cid.strip_prefix(b"<").and_then(|c| c.strip_suffix(b">")).unwrap_or(cid);
             push_utf8(cid, &mut self.text);
@@ -599,7 +698,7 @@ impl Extracted {
         }
         let content_id = i0..self.text.len();
         let d0 = self.data.len();
-        m.decode_body(&mut self.data)?;
+        m.decode_body_with(enc, &mut self.data)?;
         self.attachments.push(AttachmentRange { filename, content_type, content_id, data: d0..self.data.len() });
         Ok(())
     }

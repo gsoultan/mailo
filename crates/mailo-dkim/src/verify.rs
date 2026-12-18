@@ -1,13 +1,14 @@
 //! Signature verification (RFC 6376 §6).
 
 use aws_lc_rs::digest;
-use aws_lc_rs::signature::{UnparsedPublicKey, ED25519, RSA_PKCS1_1024_8192_SHA256_FOR_LEGACY_USE_ONLY};
+use aws_lc_rs::signature::{ED25519, RSA_PKCS1_1024_8192_SHA256_FOR_LEGACY_USE_ONLY, UnparsedPublicKey};
 
 use crate::canon::{self, Canon, Limit};
 use crate::{field_name, fields, split};
 
 /// Why a signature did not verify.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum VerifyError {
     /// No `DKIM-Signature` field.
     NoSignature,
@@ -42,7 +43,7 @@ impl core::fmt::Display for VerifyError {
     }
 }
 
-impl std::error::Error for VerifyError {}
+impl core::error::Error for VerifyError {}
 
 /// The verified signature's domain and selector.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,13 +101,14 @@ where
     let (sig_idx, &(ss, se)) = fs
         .iter()
         .enumerate()
-        .find(|(_, &(s, e))| field_name(head.get(s..e).unwrap_or_default()).eq_ignore_ascii_case(b"dkim-signature"))
+        .find(|&(_, &(s, e))| field_name(head.get(s..e).unwrap_or_default()).eq_ignore_ascii_case(b"dkim-signature"))
         .ok_or(VerifyError::NoSignature)?;
     let sig_field = head.get(ss..se).unwrap_or_default();
     let colon = mailo_codec::find_byte(b':', sig_field).ok_or(VerifyError::Malformed)?;
     let value = sig_field.get(colon + 1..).unwrap_or_default();
 
-    let (mut v, mut a, mut c, mut d, mut s, mut h, mut bh, mut b, mut l, mut x) = (None, None, None, None, None, None, None, None, None, None);
+    let (mut v, mut a, mut c, mut d, mut s, mut h, mut bh, mut b, mut l, mut x) =
+        (None, None, None, None, None, None, None, None, None, None);
     let mut b_range = (0usize, 0usize);
     for (name, val, vs, ve) in tags(value) {
         match name {
@@ -187,8 +189,8 @@ where
     }
     let mut buf = Vec::new();
     for name in hnames.split(|&c| c == b':') {
-        let hit = fs.iter().enumerate().rev().find(|(i, &(s, e))| {
-            used.get(*i) == Some(&false) && field_name(head.get(s..e).unwrap_or_default()).eq_ignore_ascii_case(name)
+        let hit = fs.iter().enumerate().rev().find(|&(i, &(s, e))| {
+            used.get(i) == Some(&false) && field_name(head.get(s..e).unwrap_or_default()).eq_ignore_ascii_case(name)
         });
         if let Some((i, &(s, e))) = hit {
             if let Some(u) = used.get_mut(i) {
@@ -236,9 +238,5 @@ where
     } else {
         UnparsedPublicKey::new(&ED25519, &key).verify(hh.as_ref(), &sig).is_ok()
     };
-    if ok {
-        Ok(Verified { domain: ds.to_owned(), selector: sel.to_owned() })
-    } else {
-        Err(VerifyError::BadSignature)
-    }
+    if ok { Ok(Verified { domain: ds.to_owned(), selector: sel.to_owned() }) } else { Err(VerifyError::BadSignature) }
 }

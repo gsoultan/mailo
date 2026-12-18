@@ -50,6 +50,7 @@ pub struct Email<'a> {
 
 /// Why a message could not be rendered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RenderError {
     /// `From` is missing or not a valid address.
     InvalidFrom(addr::AddrError),
@@ -80,7 +81,7 @@ impl core::fmt::Display for RenderError {
     }
 }
 
-impl std::error::Error for RenderError {}
+impl core::error::Error for RenderError {}
 
 /// Renders messages, reusing its buffers. Keep one per core.
 pub struct Renderer {
@@ -103,21 +104,12 @@ impl core::fmt::Debug for Renderer {
     }
 }
 
-const RESERVED: [&str; 9] = [
-    "from",
-    "to",
-    "cc",
-    "bcc",
-    "subject",
-    "reply-to",
-    "mime-version",
-    "content-type",
-    "content-transfer-encoding",
-];
+const RESERVED: [&str; 9] =
+    ["from", "to", "cc", "bcc", "subject", "reply-to", "mime-version", "content-type", "content-transfer-encoding"];
 
 #[inline]
 fn has_ctl(s: &[u8]) -> bool {
-    s.iter().any(|&c| (c < 0x20 && c != b'\t') || c == 0x7f)
+    !mailo_codec::plain_ascii(s) && s.iter().any(|&c| (c < 0x20 && c != b'\t') || c == 0x7f)
 }
 
 fn valid_name(n: &str) -> bool {
@@ -277,7 +269,8 @@ impl Renderer {
             custom_id |= n.eq_ignore_ascii_case("message-id");
         }
         for a in e.attachments {
-            if has_ctl(a.filename.as_bytes()) || has_ctl(a.content_type.as_bytes()) || has_ctl(a.content_id.as_bytes()) {
+            if has_ctl(a.filename.as_bytes()) || has_ctl(a.content_type.as_bytes()) || has_ctl(a.content_id.as_bytes())
+            {
                 return Err(RenderError::HeaderInjection);
             }
             if !a.content_type.is_empty() && !valid_content_type(a.content_type) {
@@ -338,13 +331,10 @@ impl Renderer {
             write_text_header(out, n, v);
         }
 
-        let (inline, regular) = e.attachments.iter().fold((0usize, 0usize), |(i, r), a| {
-            if a.content_id.is_empty() {
-                (i, r + 1)
-            } else {
-                (i + 1, r)
-            }
-        });
+        let (inline, regular) = e
+            .attachments
+            .iter()
+            .fold((0usize, 0usize), |(i, r), a| if a.content_id.is_empty() { (i, r + 1) } else { (i + 1, r) });
         if regular > 0 {
             let b = self.boundary();
             open_multipart(out, b"mixed", &b);
@@ -459,7 +449,11 @@ fn write_leaf(out: &mut Vec<u8>, ctype: &[u8], data: &[u8]) {
 
 fn write_attachment(out: &mut Vec<u8>, a: &Attachment<'_>, disposition: &[u8]) {
     out.extend_from_slice(b"Content-Type: ");
-    out.extend_from_slice(if a.content_type.is_empty() { b"application/octet-stream" } else { a.content_type.as_bytes() });
+    out.extend_from_slice(if a.content_type.is_empty() {
+        b"application/octet-stream"
+    } else {
+        a.content_type.as_bytes()
+    });
     out.extend_from_slice(b"\r\nContent-Disposition: ");
     out.extend_from_slice(disposition);
     if !a.filename.is_empty() {
