@@ -3,7 +3,7 @@
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::rsa::KeySize;
 use aws_lc_rs::signature::{Ed25519KeyPair, RsaKeyPair};
-use mailo_dkim::{verify, Canon, Options, PrivateKey, Signer, VerifyError};
+use mailo_dkim::{Canon, Options, PrivateKey, Signer, VerifyError, verify};
 
 const NOW: i64 = 1_797_596_436;
 
@@ -98,7 +98,8 @@ fn pem_loading() {
     let der = kp.as_ref().and_then(|k| k.as_der().ok());
     let mut b64 = Vec::new();
     mailo_codec::base64_encode_mime(der.as_ref().map(|d| d.as_ref()).unwrap_or_default(), &mut b64);
-    let pem = format!("junk\n-----BEGIN PRIVATE KEY-----\n{}-----END PRIVATE KEY-----\n", String::from_utf8_lossy(&b64));
+    let pem =
+        format!("junk\n-----BEGIN PRIVATE KEY-----\n{}-----END PRIVATE KEY-----\n", String::from_utf8_lossy(&b64));
     assert!(PrivateKey::from_pem(pem.as_bytes()).is_ok());
     assert!(PrivateKey::from_pem(b"-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----").is_err());
     assert!(PrivateKey::from_pem(b"nothing").is_err());

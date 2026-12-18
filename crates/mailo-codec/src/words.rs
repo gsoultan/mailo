@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use crate::{base64_decode, nib, unhex, HEX_UPPER};
+use crate::{HEX_UPPER, base64_decode, nib, unhex};
 
 /// Longest encoded-word RFC 2047 §2 allows.
 const MAX_WORD: usize = 75;
@@ -13,6 +13,9 @@ const SUFFIX: &[u8] = b"?=";
 /// spaces only, and nothing that looks like an encoded-word.
 pub fn is_plain(text: &str) -> bool {
     let b = text.as_bytes();
+    if crate::plain_ascii(b) {
+        return true;
+    }
     b.iter().all(|&c| (0x20..0x7f).contains(&c) || c == b'\t') && !contains(b, b"=?")
 }
 
@@ -84,9 +87,9 @@ fn charset(name: &[u8]) -> Option<Charset> {
 
 /// Windows-1252 0x80–0x9F, where it differs from Latin-1.
 const CP1252_HIGH: [u16; 32] = [
-    0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152,
-    0xFFFD, 0x017D, 0xFFFD, 0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122,
-    0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178,
+    0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0xFFFD,
+    0x017D, 0xFFFD, 0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A,
+    0x0153, 0xFFFD, 0x017E, 0x0178,
 ];
 
 fn push_char(c: char, out: &mut Vec<u8>) {
@@ -132,13 +135,15 @@ fn decode_word(enc: u8, text: &[u8], scratch: &mut Vec<u8>) -> bool {
             while let Some(&c) = text.get(i) {
                 match c {
                     b'_' => scratch.push(b' '),
-                    b'=' => match (text.get(i + 1).copied().and_then(unhex), text.get(i + 2).copied().and_then(unhex)) {
-                        (Some(h), Some(l)) => {
-                            scratch.push(h << 4 | l);
-                            i += 2;
+                    b'=' => {
+                        match (text.get(i + 1).copied().and_then(unhex), text.get(i + 2).copied().and_then(unhex)) {
+                            (Some(h), Some(l)) => {
+                                scratch.push(h << 4 | l);
+                                i += 2;
+                            }
+                            _ => return false,
                         }
-                        _ => return false,
-                    },
+                    }
                     _ => scratch.push(c),
                 }
                 i += 1;

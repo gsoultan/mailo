@@ -10,5 +10,7 @@ mod parse;
 mod rand;
 mod render;
 
-pub use parse::{parse, ContentType, Extracted, ExtractedAttachment, Header, Headers, Message, ParseError, Parts, MAX_DEPTH};
+pub use parse::{
+    ContentType, Extracted, ExtractedAttachment, Header, Headers, MAX_DEPTH, Message, ParseError, Parts, parse,
+};
 pub use render::{Attachment, Email, RenderError, Renderer};

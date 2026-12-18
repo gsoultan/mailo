@@ -21,10 +21,38 @@ impl Rng {
 }
 
 const DICT: &[&[u8]] = &[
-    b"\r\n", b"\n", b"\r", b"--", b"=?utf-8?q?", b"=?iso-8859-1?b?", b"?=", b"Content-Type: multipart/mixed; boundary=",
-    b"Content-Transfer-Encoding: base64\r\n", b"Content-Transfer-Encoding: quoted-printable\r\n", b"boundary=\"", b"\"",
-    b"<", b">", b"@", b",", b";", b":", b"(", b")", b"\\", b"=", b"==", b" ", b"\t", b"\x00", b"\xff", b"\xc3\xa9",
-    b"filename*=utf-8''%C3%A9", b"DKIM-Signature: v=1; a=rsa-sha256; b=", b"bh=", b"h=from:from:to",
+    b"\r\n",
+    b"\n",
+    b"\r",
+    b"--",
+    b"=?utf-8?q?",
+    b"=?iso-8859-1?b?",
+    b"?=",
+    b"Content-Type: multipart/mixed; boundary=",
+    b"Content-Transfer-Encoding: base64\r\n",
+    b"Content-Transfer-Encoding: quoted-printable\r\n",
+    b"boundary=\"",
+    b"\"",
+    b"<",
+    b">",
+    b"@",
+    b",",
+    b";",
+    b":",
+    b"(",
+    b")",
+    b"\\",
+    b"=",
+    b"==",
+    b" ",
+    b"\t",
+    b"\x00",
+    b"\xff",
+    b"\xc3\xa9",
+    b"filename*=utf-8''%C3%A9",
+    b"DKIM-Signature: v=1; a=rsa-sha256; b=",
+    b"bh=",
+    b"h=from:from:to",
 ];
 
 fn mutate(rng: &mut Rng, seed: &[u8]) -> Vec<u8> {
@@ -68,7 +96,12 @@ fn seeds() -> Vec<Vec<u8>> {
     let mut r = mime::Renderer::new();
     let atts = [
         mime::Attachment { filename: "a.txt", data: b"Some data", ..Default::default() },
-        mime::Attachment { filename: "r\u{e9}sum\u{e9}.pdf", data: &[1, 2, 3], content_id: "x@y", ..Default::default() },
+        mime::Attachment {
+            filename: "r\u{e9}sum\u{e9}.pdf",
+            data: &[1, 2, 3],
+            content_id: "x@y",
+            ..Default::default()
+        },
     ];
     let e = mime::Email {
         from: "\u{c9}milie <e@example.com>",
@@ -90,7 +123,15 @@ fn seeds() -> Vec<Vec<u8>> {
 
 fn exercise(input: &[u8], x: &mut mime::Extracted) {
     let _ = x.read(input);
-    let _ = (x.from(), x.subject(), x.to().count(), x.cc().count(), x.text().len(), x.html().len(), x.attachments().count());
+    let _ = (
+        x.from(),
+        x.subject(),
+        x.to().count(),
+        x.cc().count(),
+        x.text().len(),
+        x.html().len(),
+        x.attachments().count(),
+    );
     if let Ok(m) = mime::parse(input) {
         for h in m.headers().flatten() {
             let _ = (h.name, h.value);

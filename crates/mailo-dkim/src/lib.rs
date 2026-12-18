@@ -12,7 +12,7 @@ mod verify;
 
 pub use canon::Canon;
 pub use key::{KeyError, PrivateKey};
-pub use verify::{verify, Verified, VerifyError};
+pub use verify::{Verified, VerifyError, verify};
 
 use aws_lc_rs::digest;
 use mailo_codec::base64_encode;
@@ -40,6 +40,7 @@ pub const DEFAULT_HEADERS: &[&str] = &[
 
 /// Why signing failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SignError {
     /// The message has no header block.
     NoHeaders,
@@ -59,7 +60,7 @@ impl core::fmt::Display for SignError {
     }
 }
 
-impl std::error::Error for SignError {}
+impl core::error::Error for SignError {}
 
 /// Options for a [`Signer`].
 #[derive(Debug, Clone)]
@@ -161,7 +162,15 @@ pub(crate) fn field_name(f: &[u8]) -> &[u8] {
 impl Signer {
     /// A signer for `key` with `opts`.
     pub fn new(key: PrivateKey, opts: Options) -> Signer {
-        Signer { key, opts, fields: Vec::new(), used: Vec::new(), hdr: Vec::new(), canon_buf: Vec::new(), sig: Vec::new() }
+        Signer {
+            key,
+            opts,
+            fields: Vec::new(),
+            used: Vec::new(),
+            hdr: Vec::new(),
+            canon_buf: Vec::new(),
+            sig: Vec::new(),
+        }
     }
 
     /// The `DKIM-Signature` field for `msg` (folded, ending with CRLF),
@@ -169,7 +178,11 @@ impl Signer {
     pub fn signature(&mut self, msg: &[u8], now: i64) -> Result<&[u8], SignError> {
         let (head, body) = split(msg).ok_or(SignError::NoHeaders)?;
         fields(head, &mut self.fields);
-        if !self.fields.iter().any(|&(s, e)| field_name(head.get(s..e).unwrap_or_default()).eq_ignore_ascii_case(b"from")) {
+        if !self
+            .fields
+            .iter()
+            .any(|&(s, e)| field_name(head.get(s..e).unwrap_or_default()).eq_ignore_ascii_case(b"from"))
+        {
             return Err(SignError::NoFrom);
         }
 
@@ -209,10 +222,16 @@ impl Signer {
         let mut hctx = digest::Context::new(&digest::SHA256);
         let mut col = 4usize;
         let mut first = true;
-        let mut sign_name = |name: &[u8], h: &mut Vec<u8>, ctx: &mut digest::Context, fields: &[(usize, usize)], used: &mut [u16], buf: &mut Vec<u8>, canon: Canon| {
+        let mut sign_name = |name: &[u8],
+                             h: &mut Vec<u8>,
+                             ctx: &mut digest::Context,
+                             fields: &[(usize, usize)],
+                             used: &mut [u16],
+                             buf: &mut Vec<u8>,
+                             canon: Canon| {
             // Last unused occurrence.
-            let hit = fields.iter().enumerate().rev().find(|(i, &(s, e))| {
-                used.get(*i) == Some(&0) && field_name(head.get(s..e).unwrap_or_default()).eq_ignore_ascii_case(name)
+            let hit = fields.iter().enumerate().rev().find(|&(i, &(s, e))| {
+                used.get(i) == Some(&0) && field_name(head.get(s..e).unwrap_or_default()).eq_ignore_ascii_case(name)
             });
             if let Some((i, &(s, e))) = hit {
                 if let Some(u) = used.get_mut(i) {
@@ -238,10 +257,19 @@ impl Signer {
         };
         let canon = self.opts.header_canon;
         for name in &self.opts.headers {
-            let present = self.fields.iter().any(|&(s, e)| field_name(head.get(s..e).unwrap_or_default()).eq_ignore_ascii_case(name.as_bytes()));
+            let present = self
+                .fields
+                .iter()
+                .any(|&(s, e)| field_name(head.get(s..e).unwrap_or_default()).eq_ignore_ascii_case(name.as_bytes()));
             if present {
                 // Sign every occurrence, bottom-up.
-                let count = self.fields.iter().filter(|&&(s, e)| field_name(head.get(s..e).unwrap_or_default()).eq_ignore_ascii_case(name.as_bytes())).count();
+                let count = self
+                    .fields
+                    .iter()
+                    .filter(|&&(s, e)| {
+                        field_name(head.get(s..e).unwrap_or_default()).eq_ignore_ascii_case(name.as_bytes())
+                    })
+                    .count();
                 for _ in 0..count {
                     sign_name(name.as_bytes(), h, &mut hctx, &self.fields, &mut self.used, &mut self.canon_buf, canon);
                 }
@@ -263,7 +291,8 @@ impl Signer {
         match &self.key {
             PrivateKey::Rsa(k) => {
                 self.sig.resize(k.public_modulus_len(), 0);
-                k.sign_digest(&aws_lc_rs::signature::RSA_PKCS1_SHA256, &hh, &mut self.sig).map_err(|_| SignError::Crypto)?;
+                k.sign_digest(&aws_lc_rs::signature::RSA_PKCS1_SHA256, &hh, &mut self.sig)
+                    .map_err(|_| SignError::Crypto)?;
             }
             PrivateKey::Ed25519(k) => {
                 let s = k.sign(hh.as_ref());

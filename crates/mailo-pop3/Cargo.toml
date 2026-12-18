@@ -1,0 +1,14 @@
+[package]
+name = "mailo-pop3"
+description = "USER/PASS, AUTH, STAT/LIST/UIDL/RETR/TOP/DELE/QUIT, dot-unstuffing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

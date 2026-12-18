@@ -7,7 +7,12 @@ use mailo::{dkim, mime};
 fn mail_parser_reads_mailo_messages() {
     let atts = [
         mime::Attachment { filename: "a.txt", data: b"Some data", ..Default::default() },
-        mime::Attachment { filename: "r\u{e9}sum\u{e9}.pdf", content_type: "application/pdf", data: &[0, 1, 2, 255], ..Default::default() },
+        mime::Attachment {
+            filename: "r\u{e9}sum\u{e9}.pdf",
+            content_type: "application/pdf",
+            data: &[0, 1, 2, 255],
+            ..Default::default()
+        },
         mime::Attachment { filename: "logo.png", content_type: "image/png", data: b"\x89PNG", content_id: "logo@x" },
     ];
     let e = mime::Email {
@@ -26,12 +31,14 @@ fn mail_parser_reads_mailo_messages() {
     let from = m.from().unwrap().first().unwrap();
     assert_eq!(from.name(), Some("\u{c9}milie"));
     assert_eq!(from.address(), Some("e@example.com"));
-    let to: Vec<_> = m.to().unwrap().mailboxes().map(|a| (a.name().map(str::to_owned), a.address().map(str::to_owned))).collect();
+    let to: Vec<_> =
+        m.to().unwrap().mailboxes().map(|a| (a.name().map(str::to_owned), a.address().map(str::to_owned))).collect();
     assert_eq!(to[0], (Some("Doe, John".into()), Some("j@example.com".into())));
     assert_eq!(to[1].1.as_deref(), Some("k@example.com"));
     assert_eq!(m.body_text(0).as_deref(), Some("plain \u{e9}"));
     assert_eq!(m.body_html(0).as_deref(), Some("<p>hi <img src=\"cid:logo@x\"></p>"));
-    let names: Vec<_> = m.attachments().map(|a| (a.attachment_name().map(str::to_owned), a.decoded().to_vec())).collect();
+    let names: Vec<_> =
+        m.attachments().map(|a| (a.attachment_name().map(str::to_owned), a.decoded().to_vec())).collect();
     assert!(names.contains(&(Some("a.txt".into()), b"Some data".to_vec())), "{names:?}");
     assert!(names.contains(&(Some("r\u{e9}sum\u{e9}.pdf".into()), vec![0, 1, 2, 255])), "{names:?}");
 }
@@ -108,7 +115,12 @@ fn mailo_verifies_mail_auth_signatures() {
     let ed = aws_lc_rs::signature::Ed25519KeyPair::generate_pkcs8(&aws_lc_rs::rand::SystemRandom::new()).unwrap();
     let record = dkim::PrivateKey::from_pkcs8_der(ed.as_ref()).unwrap().dns_record().unwrap();
     let k = mail_auth::crypto::Ed25519Key::from_pkcs8_maybe_unchecked_der(ed.as_ref()).unwrap();
-    let sig = mail_auth::dkim::DkimSigner::from_key(k).domain("example.com").selector("s1").headers(["From", "To"]).sign(msg).unwrap();
+    let sig = mail_auth::dkim::DkimSigner::from_key(k)
+        .domain("example.com")
+        .selector("s1")
+        .headers(["From", "To"])
+        .sign(msg)
+        .unwrap();
     let mut signed = sig.to_header().into_bytes();
     signed.extend_from_slice(msg);
     let r = dkim::verify(&signed, 0, |_, _| Some(record.clone()));
@@ -122,7 +134,12 @@ fn ed25519_mail_auth_many_keys() {
         let ed = aws_lc_rs::signature::Ed25519KeyPair::generate_pkcs8(&aws_lc_rs::rand::SystemRandom::new()).unwrap();
         let record = dkim::PrivateKey::from_pkcs8_der(ed.as_ref()).unwrap().dns_record().unwrap();
         let k = mail_auth::crypto::Ed25519Key::from_pkcs8_maybe_unchecked_der(ed.as_ref()).unwrap();
-        let sig = mail_auth::dkim::DkimSigner::from_key(k).domain("example.com").selector("s1").headers(["From", "To"]).sign(msg).unwrap();
+        let sig = mail_auth::dkim::DkimSigner::from_key(k)
+            .domain("example.com")
+            .selector("s1")
+            .headers(["From", "To"])
+            .sign(msg)
+            .unwrap();
         let mut signed = sig.to_header().into_bytes();
         signed.extend_from_slice(msg);
         let r = dkim::verify(&signed, 0, |_, _| Some(record.clone()));

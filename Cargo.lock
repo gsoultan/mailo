@@ -109,6 +109,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mailo-aws"
+version = "0.1.0"
+
+[[package]]
+name = "mailo-bounce"
+version = "0.1.0"
+
+[[package]]
 name = "mailo-codec"
 version = "0.1.0"
 
@@ -121,6 +129,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mailo-html"
+version = "0.1.0"
+
+[[package]]
+name = "mailo-imap"
+version = "0.1.0"
+
+[[package]]
 name = "mailo-mime"
 version = "0.1.0"
 dependencies = [
@@ -131,7 +147,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "mailo-observe"
+version = "0.1.0"
+
+[[package]]
+name = "mailo-pop3"
+version = "0.1.0"
+
+[[package]]
+name = "mailo-providers"
+version = "0.1.0"
+
+[[package]]
+name = "mailo-sasl"
+version = "0.1.0"
+
+[[package]]
+name = "mailo-smtp"
+version = "0.1.0"
+
+[[package]]
+name = "mailo-template"
+version = "0.1.0"
+
+[[package]]
+name = "mailo-test"
+version = "0.1.0"
+
+[[package]]
 name = "mailo-time"
+version = "0.1.0"
+
+[[package]]
+name = "mailo-url"
+version = "0.1.0"
+
+[[package]]
+name = "mailo-webhook"
 version = "0.1.0"
 
 [[package]]

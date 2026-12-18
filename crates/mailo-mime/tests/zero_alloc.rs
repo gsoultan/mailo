@@ -43,7 +43,9 @@ fn zero_alloc_after_warmup() {
         Attachment { filename: "a.txt", data: b"Some data", ..Attachment::default() },
         Attachment { filename: "r\u{e9}sum\u{e9}.pdf", data: &body, ..Attachment::default() },
     ];
-    let headers: Vec<(String, String)> = (0..16).map(|i| (format!("X-Custom-Header-{i:02}"), "some reasonably long header value here".to_string())).collect();
+    let headers: Vec<(String, String)> = (0..16)
+        .map(|i| (format!("X-Custom-Header-{i:02}"), "some reasonably long header value here".to_string()))
+        .collect();
     let hrefs: Vec<(&str, &str)> = headers.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     let e = Email {
         from: "\u{c9}milie Name <sender@example.com>",

@@ -1,24 +1,14 @@
 [workspace]
 resolver = "2"
-members = [
-
-    "crates/mailo",
-    "crates/mailo-codec",
-    "crates/mailo-time",
-    "crates/mailo-addr",
-    "crates/mailo-mime",
-    "crates/mailo-dkim",
-
-
-]
+members = ["crates/*"]
 # Competitor comparisons pull in third-party crates; they never touch the
 # library's dependency tree.
 exclude = ["bench"]
 
 [workspace.package]
 version = "0.1.0"
-edition = "2021"
-rust-version = "1.80"
+edition = "2024"
+rust-version = "1.85"
 license = "Apache-2.0"
 repository = "https://github.com/gsoultan/mailo"
 

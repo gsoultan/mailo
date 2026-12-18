@@ -28,7 +28,9 @@ fn text_only() {
     };
     let (raw, x) = round(&e);
     assert!(raw.starts_with("From: Sender Name <sender@example.com>\r\nTo: a@example.com, b@example.com\r\nCc: c@example.com\r\nSubject: Benchmark subject line\r\nMIME-Version: 1.0\r\nDate: Fri, 18 Dec 2026 12:20:36 +0000\r\nMessage-ID: <"), "{raw}");
-    assert!(raw.contains("@example.com>\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\neHh4"));
+    assert!(raw.contains(
+        "@example.com>\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\neHh4"
+    ));
     assert_eq!(x.from(), "Sender Name <sender@example.com>");
     assert_eq!(x.subject(), "Benchmark subject line");
     assert_eq!(x.to().count(), 2);
@@ -41,7 +43,12 @@ fn text_only() {
 fn alternative_related_mixed() {
     let atts = [
         Attachment { filename: "a.txt", data: b"Some data", ..Attachment::default() },
-        Attachment { filename: "r\u{e9}sum\u{e9}.pdf", content_type: "application/pdf", data: &[0, 1, 2, 255], ..Attachment::default() },
+        Attachment {
+            filename: "r\u{e9}sum\u{e9}.pdf",
+            content_type: "application/pdf",
+            data: &[0, 1, 2, 255],
+            ..Attachment::default()
+        },
         Attachment { filename: "logo.png", content_type: "image/png", data: b"\x89PNG", content_id: "logo@x" },
     ];
     let e = Email {
@@ -63,7 +70,10 @@ fn alternative_related_mixed() {
     assert!(x.from().starts_with("\u{c9}milie"));
     assert_eq!(x.text(), b"plain");
     assert_eq!(x.html(), e.html);
-    let got: Vec<_> = x.attachments().map(|a| (a.filename.to_string(), a.content_type.to_string(), a.content_id.to_string(), a.data.to_vec())).collect();
+    let got: Vec<_> = x
+        .attachments()
+        .map(|a| (a.filename.to_string(), a.content_type.to_string(), a.content_id.to_string(), a.data.to_vec()))
+        .collect();
     assert_eq!(got.len(), 3, "{raw}");
     assert!(got.contains(&("a.txt".into(), "application/octet-stream".into(), "".into(), b"Some data".to_vec())));
     assert!(got.contains(&("r\u{e9}sum\u{e9}.pdf".into(), "application/pdf".into(), "".into(), vec![0, 1, 2, 255])));
@@ -133,7 +143,9 @@ fn parses_foreign_multipart() {
 fn nesting_is_bounded() {
     let mut raw = b"From: x@y.z\r\nContent-Type: multipart/mixed; boundary=b0\r\n\r\n".to_vec();
     for i in 1..200 {
-        raw.extend_from_slice(format!("--b{}\r\nContent-Type: multipart/mixed; boundary=b{}\r\n\r\n", i - 1, i).as_bytes());
+        raw.extend_from_slice(
+            format!("--b{}\r\nContent-Type: multipart/mixed; boundary=b{}\r\n\r\n", i - 1, i).as_bytes(),
+        );
     }
     let mut x = Extracted::new();
     assert_eq!(x.read(&raw), Ok(()));

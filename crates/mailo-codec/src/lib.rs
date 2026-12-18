@@ -39,27 +39,54 @@ fn enc3(src: &[u8], dst: &mut [u8]) {
     }
 }
 
-/// Encode a whole multiple of 3 bytes, 6 at a time where possible.
+/// Two base64 characters for every 12-bit value: low byte first.
+/// 8 KiB, so it stays in L1 while encoding.
+static PAIRS: [u16; 4096] = pair_table();
+
+// Runs at compile time: an out-of-range index would fail the build, not
+// panic at run time.
+#[allow(clippy::indexing_slicing)]
+const fn pair_table() -> [u16; 4096] {
+    let mut t = [0u16; 4096];
+    let mut i = 0;
+    while i < 4096 {
+        t[i] = (B64[i >> 6] as u16) | ((B64[i & 63] as u16) << 8);
+        i += 1;
+    }
+    t
+}
+
+#[inline(always)]
+fn pair(i: u64) -> u64 {
+    // `i & 0xfff` is always in range.
+    match PAIRS.get((i & 0xfff) as usize) {
+        Some(p) => u64::from(*p),
+        None => 0,
+    }
+}
+
+/// Eight output characters for the low 48 bits of `n`.
+#[inline(always)]
+fn enc48(n: u64) -> [u8; 8] {
+    (pair(n >> 36) | (pair(n >> 24) << 16) | (pair(n >> 12) << 32) | (pair(n) << 48)).to_le_bytes()
+}
+
+/// Encode a whole multiple of 3 bytes, 12 at a time where possible.
 #[inline(always)]
 fn enc_full(src: &[u8], dst: &mut [u8]) {
-    let mut s = src.chunks_exact(6);
-    let mut d = dst.chunks_exact_mut(8);
+    let mut s = src.chunks_exact(12);
+    let mut d = dst.chunks_exact_mut(16);
     for (si, di) in (&mut s).zip(&mut d) {
-        if let ([a, b, c, e, f, g], [o0, o1, o2, o3, o4, o5, o6, o7]) = (si, di) {
-            let n = (u64::from(*a) << 40)
-                | (u64::from(*b) << 32)
-                | (u64::from(*c) << 24)
-                | (u64::from(*e) << 16)
-                | (u64::from(*f) << 8)
-                | u64::from(*g);
-            *o0 = b64((n >> 42) as u32);
-            *o1 = b64((n >> 36) as u32);
-            *o2 = b64((n >> 30) as u32);
-            *o3 = b64((n >> 24) as u32);
-            *o4 = b64((n >> 18) as u32);
-            *o5 = b64((n >> 12) as u32);
-            *o6 = b64((n >> 6) as u32);
-            *o7 = b64(n as u32);
+        if let (Some(a), Some(b), Some((d0, d1))) = (si.get(..8), si.get(4..12), Some(di.split_at_mut(8))) {
+            let mut x = [0u8; 8];
+            x.copy_from_slice(a);
+            let mut y = [0u8; 8];
+            y.copy_from_slice(b);
+            // Bytes 0..6 of x and 6..12 of the input (bytes 2..8 of y).
+            let n0 = u64::from_be_bytes(x) >> 16;
+            let n1 = u64::from_be_bytes(y) & 0xffff_ffff_ffff;
+            d0.copy_from_slice(&enc48(n0));
+            d1.copy_from_slice(&enc48(n1));
         }
     }
     let rs = s.remainder();
@@ -106,44 +133,102 @@ pub const fn base64_mime_len(n: usize) -> usize {
     chars + lines * 2
 }
 
+/// Input bytes encoded per stack block by [`base64_encode`].
+const BLOCK_IN: usize = 768;
+
 /// Append the unwrapped base64 encoding of `src` to `out`.
 pub fn base64_encode(src: &[u8], out: &mut Vec<u8>) {
-    let start = out.len();
-    out.resize(start + base64_len(src.len()), 0);
-    let Some(dst) = out.get_mut(start..) else { return };
-    let full = src.len() / 3 * 3;
-    let (body, tail) = src.split_at(full);
-    let (dbody, dtail) = dst.split_at_mut(full / 3 * 4);
-    enc_full(body, dbody);
-    enc_tail(tail, dtail);
+    out.reserve(base64_len(src.len()));
+    // Encode through a small stack buffer: no zero-fill of `out`, one
+    // capacity check per block.
+    let mut buf = [0u8; BLOCK_IN / 3 * 4];
+    let mut blocks = src.chunks_exact(BLOCK_IN);
+    for blk in &mut blocks {
+        enc_full(blk, &mut buf);
+        out.extend_from_slice(&buf);
+    }
+    let rest = blocks.remainder();
+    let full = rest.len() / 3 * 3;
+    let (body, tail) = rest.split_at(full);
+    let n = base64_len(rest.len());
+    if let Some(dst) = buf.get_mut(..n) {
+        let (dbody, dtail) = dst.split_at_mut(full / 3 * 4);
+        enc_full(body, dbody);
+        enc_tail(tail, dtail);
+        out.extend_from_slice(dst);
+    }
 }
 
 /// Append the MIME base64 encoding of `src` to `out`: lines of at most 76
 /// characters, each ended by CRLF (the last one too). Empty input appends
 /// nothing.
 pub fn base64_encode_mime(src: &[u8], out: &mut Vec<u8>) {
-    let start = out.len();
-    out.resize(start + base64_mime_len(src.len()), 0);
-    let Some(dst) = out.get_mut(start..) else { return };
-    let mut lines = dst.chunks_mut(MIME_LINE + 2);
-    for chunk in src.chunks(MIME_LINE_IN) {
-        let Some(line) = lines.next() else { return };
-        let full = chunk.len() / 3 * 3;
-        let (body, tail) = chunk.split_at(full);
-        let enc_len = base64_len(chunk.len());
-        let (text, crlf) = line.split_at_mut(enc_len);
+    out.reserve(base64_mime_len(src.len()));
+    let mut line = [0u8; MIME_LINE + 2];
+    if let Some([cr, lf]) = line.get_mut(MIME_LINE..) {
+        *cr = b'\r';
+        *lf = b'\n';
+    }
+    let mut chunks = src.chunks_exact(MIME_LINE_IN);
+    for chunk in &mut chunks {
+        enc_full(chunk, &mut line);
+        out.extend_from_slice(&line);
+    }
+    let rest = chunks.remainder();
+    if rest.is_empty() {
+        return;
+    }
+    let full = rest.len() / 3 * 3;
+    let (body, tail) = rest.split_at(full);
+    let n = base64_len(rest.len());
+    if let Some(text) = line.get_mut(..n) {
         let (dbody, dtail) = text.split_at_mut(full / 3 * 4);
         enc_full(body, dbody);
         enc_tail(tail, dtail);
-        if let [cr, lf, ..] = crlf {
-            *cr = b'\r';
-            *lf = b'\n';
+        out.extend_from_slice(text);
+        out.extend_from_slice(b"\r\n");
+    }
+}
+
+const LO: u64 = 0x0101_0101_0101_0101;
+const HI: u64 = 0x8080_8080_8080_8080;
+
+/// Whether any byte of `x` is zero (classic SWAR test, exact).
+#[inline(always)]
+const fn has_zero(x: u64) -> bool {
+    (x.wrapping_sub(LO) & !x & HI) != 0
+}
+
+/// Whether some byte of `x` is below `n` (`n` <= 128) or above 0x7f.
+#[inline(always)]
+const fn has_less_or_high(x: u64, n: u8) -> bool {
+    // Bytes with the high bit set are caught by `x & HI`; for the rest the
+    // subtraction cannot borrow across bytes, so the test is exact.
+    (x & HI) != 0 || (x.wrapping_sub(LO * n as u64) & HI) != 0
+}
+
+/// Whether every byte of `b` is printable ASCII (0x20..=0x7E) and none is
+/// `=`. Checks eight bytes at a time.
+///
+/// Such text needs no escaping in a header and holds no control
+/// characters, so callers use it as a fast path before exact checks.
+#[inline]
+pub fn plain_ascii(b: &[u8]) -> bool {
+    let mut chunks = b.chunks_exact(8);
+    for c in &mut chunks {
+        let mut w = [0u8; 8];
+        w.copy_from_slice(c);
+        let x = u64::from_le_bytes(w);
+        if has_less_or_high(x, 0x20) || has_zero(x ^ (LO * 0x7f)) || has_zero(x ^ (LO * u64::from(b'='))) {
+            return false;
         }
     }
+    chunks.remainder().iter().all(|&c| (0x20..0x7f).contains(&c) && c != b'=')
 }
 
 /// Errors from the decoders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DecodeError {
     /// A byte outside the alphabet that is not whitespace.
     InvalidByte(u8),
@@ -159,6 +244,8 @@ impl core::fmt::Display for DecodeError {
         }
     }
 }
+
+impl core::error::Error for DecodeError {}
 
 const INV: u8 = 0xff;
 const WS: u8 = 0xfe;
@@ -390,7 +477,15 @@ mod tests {
 
     #[test]
     fn rfc4648_vectors() {
-        for (i, o) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")] {
+        for (i, o) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
             assert_eq!(enc(i.as_bytes()), o);
             let mut d = Vec::new();
             assert_eq!(base64_decode(o.as_bytes(), &mut d), Ok(()));
@@ -474,6 +569,26 @@ mod tests {
         assert_eq!(find(b"--bound", h), Some(26));
         assert_eq!(find(b"zz", h), None);
         assert_eq!(find(b"", h), None);
+    }
+
+    #[test]
+    fn plain_ascii_matches_bytewise() {
+        let slow = |b: &[u8]| b.iter().all(|&c| (0x20..0x7f).contains(&c) && c != b'=');
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        for len in 0..40 {
+            for _ in 0..2000 {
+                let mut v = vec![b'a'; len];
+                for c in v.iter_mut() {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    if x % 5 == 0 {
+                        *c = (x >> 24) as u8;
+                    }
+                }
+                assert_eq!(plain_ascii(&v), slow(&v), "{v:?}");
+            }
+        }
     }
 
     #[test]

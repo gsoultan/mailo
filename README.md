@@ -16,10 +16,16 @@ kinetio and kinetio-http.
 | `mailo-dkim` | DKIM signing and verification, RSA-SHA256 and Ed25519-SHA256 |
 | `mailo` | Re-exports all of the above |
 
+The other crates in `crates/` (`mailo-smtp`, `mailo-imap`, `mailo-pop3`,
+`mailo-aws`, `mailo-providers`, `mailo-template` and the rest) are
+placeholders for the next phases. Each one's doc comment gives its scope.
+
 The only outside dependency is `aws-lc-rs`, for RSA, Ed25519, SHA-256 and
 random numbers.
 
 ## Rules the code follows
+
+- Rust 2024 edition. The minimum supported Rust version is 1.85, and CI tests it.
 
 - No `unsafe` (`#![forbid(unsafe_code)]` in every crate).
 - No `unwrap`, `expect`, `panic!` or slice indexing outside tests. Clippy
@@ -47,12 +53,16 @@ let raw = r.render(&Email {
 
 ## Benchmarks
 
-See [bench/RESULTS.md](bench/RESULTS.md). Against gsmail, mailo is 3x to
-11x faster with zero allocations per message.
+See [bench/RESULTS.md](bench/RESULTS.md). Against gsmail, mailo is 5x to
+19x faster, with zero allocations per message. It is also faster than
+lettre, mail-builder and mail-auth in every case measured.
 
 ## Checks
 
+CI (`.github/workflows/ci.yml`) runs these, with the tests on Linux, macOS and Windows.
+
 ```sh
+cargo fmt --all -- --check
 cargo test --release
 cargo clippy --workspace --all-targets
 MAILO_FUZZ_ITERS=300000 cargo test --release -p mailo --test no_panic
