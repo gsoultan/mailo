@@ -3,10 +3,18 @@
 //!
 //! Every encoder appends to a caller-owned `Vec<u8>`. Reuse the vector and
 //! nothing allocates once it has grown to the largest message.
-#![forbid(unsafe_code)]
+//!
+//! Base64 encoding uses AVX2 or SSSE3 (x86-64, picked at run time with
+//! the default `std` feature) or NEON (AArch64). That code lives in one
+//! audited module, the only `unsafe` in mailo; everything else forbids it.
+#![deny(unsafe_code)]
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
+#[cfg(all(feature = "std", not(test)))]
+extern crate std;
+
+mod simd;
 
 use alloc::vec::Vec;
 
@@ -133,60 +141,81 @@ pub const fn base64_mime_len(n: usize) -> usize {
     chars + lines * 2
 }
 
-/// Input bytes encoded per stack block by [`base64_encode`].
-const BLOCK_IN: usize = 768;
+/// Encode the first `n` bytes of `src` (`n` a multiple of 3, at most
+/// `src.len()`) into `dst[..n / 3 * 4]`. Bytes of `src` past `n` may be
+/// read by the vector unit but are not encoded.
+#[inline(always)]
+fn enc_groups(src: &[u8], n: usize, dst: &mut [u8]) {
+    let Some(dst) = dst.get_mut(..n / 3 * 4) else { return };
+    let k = simd::encode(src, dst);
+    if let (Some(s), Some(d)) = (src.get(k..n), dst.get_mut(k / 3 * 4..)) {
+        enc_full(s, d);
+    }
+}
 
 /// Append the unwrapped base64 encoding of `src` to `out`.
 pub fn base64_encode(src: &[u8], out: &mut Vec<u8>) {
-    out.reserve(base64_len(src.len()));
-    // Encode through a small stack buffer: no zero-fill of `out`, one
-    // capacity check per block.
-    let mut buf = [0u8; BLOCK_IN / 3 * 4];
-    let mut blocks = src.chunks_exact(BLOCK_IN);
-    for blk in &mut blocks {
-        enc_full(blk, &mut buf);
-        out.extend_from_slice(&buf);
-    }
-    let rest = blocks.remainder();
-    let full = rest.len() / 3 * 3;
-    let (body, tail) = rest.split_at(full);
-    let n = base64_len(rest.len());
-    if let Some(dst) = buf.get_mut(..n) {
-        let (dbody, dtail) = dst.split_at_mut(full / 3 * 4);
-        enc_full(body, dbody);
-        enc_tail(tail, dtail);
-        out.extend_from_slice(dst);
+    let start = out.len();
+    out.resize(start + base64_len(src.len()), 0);
+    let Some(dst) = out.get_mut(start..) else { return };
+    let full = src.len() / 3 * 3;
+    enc_groups(src, full, dst);
+    if let (Some(t), Some(d)) = (src.get(full..), dst.get_mut(full / 3 * 4..)) {
+        enc_tail(t, d);
     }
 }
+
+/// MIME lines encoded per stack block by [`base64_encode_mime`].
+const MIME_BLOCK_LINES: usize = 16;
 
 /// Append the MIME base64 encoding of `src` to `out`: lines of at most 76
 /// characters, each ended by CRLF (the last one too). Empty input appends
 /// nothing.
 pub fn base64_encode_mime(src: &[u8], out: &mut Vec<u8>) {
-    out.reserve(base64_mime_len(src.len()));
-    let mut line = [0u8; MIME_LINE + 2];
-    if let Some([cr, lf]) = line.get_mut(MIME_LINE..) {
-        *cr = b'\r';
-        *lf = b'\n';
-    }
-    let mut chunks = src.chunks_exact(MIME_LINE_IN);
-    for chunk in &mut chunks {
-        enc_full(chunk, &mut line);
-        out.extend_from_slice(&line);
-    }
-    let rest = chunks.remainder();
-    if rest.is_empty() {
-        return;
-    }
-    let full = rest.len() / 3 * 3;
-    let (body, tail) = rest.split_at(full);
-    let n = base64_len(rest.len());
-    if let Some(text) = line.get_mut(..n) {
-        let (dbody, dtail) = text.split_at_mut(full / 3 * 4);
-        enc_full(body, dbody);
-        enc_tail(tail, dtail);
-        out.extend_from_slice(text);
-        out.extend_from_slice(b"\r\n");
+    let start = out.len();
+    out.resize(start + base64_mime_len(src.len()), 0);
+    let Some(mut dst) = out.get_mut(start..) else { return };
+    // Encode many lines at once into a stack block (so the vector unit
+    // runs long), then lay the block out as lines.
+    let mut buf = [0u8; MIME_BLOCK_LINES * MIME_LINE];
+    let mut rest = src;
+    while !rest.is_empty() {
+        let n_in = rest.len().min(MIME_BLOCK_LINES * MIME_LINE_IN);
+        let full = n_in / 3 * 3;
+        enc_groups(rest, full, &mut buf);
+        let mut chars = full / 3 * 4;
+        if let (Some(t), Some(d)) = (rest.get(full..n_in), buf.get_mut(chars..)) {
+            enc_tail(t, d);
+            chars = base64_len(n_in);
+        }
+        let Some(text) = buf.get(..chars) else { return };
+        // Whole lines: fixed sizes, so the copies are inlined.
+        let mut lines = text.chunks_exact(MIME_LINE);
+        let mut slots = dst.chunks_exact_mut(MIME_LINE + 2);
+        for (line, slot) in (&mut lines).zip(&mut slots) {
+            if let (Ok(l), Ok::<&mut [u8; MIME_LINE + 2], _>(d)) = (<&[u8; MIME_LINE]>::try_from(line), slot.try_into())
+            {
+                let (body, crlf) = d.split_at_mut(MIME_LINE);
+                body.copy_from_slice(l);
+                crlf.copy_from_slice(b"\r\n");
+            }
+        }
+        let used = (text.len() / MIME_LINE) * (MIME_LINE + 2);
+        dst = match dst.split_at_mut_checked(used) {
+            Some((_, t)) => t,
+            None => return,
+        };
+        // A final short line.
+        let line = lines.remainder();
+        if !line.is_empty() {
+            let Some((d, tail)) = dst.split_at_mut_checked(line.len() + 2) else { return };
+            if let Some((body, crlf)) = d.split_last_chunk_mut::<2>() {
+                body.copy_from_slice(line);
+                *crlf = *b"\r\n";
+            }
+            dst = tail;
+        }
+        rest = rest.get(n_in..).unwrap_or(&[]);
     }
 }
 

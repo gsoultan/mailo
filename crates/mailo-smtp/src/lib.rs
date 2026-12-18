@@ -1,6 +1,20 @@
-//! Sans-I/O client state machine (multi-line replies, enhanced status codes, EHLO extensions, STARTTLS, AUTH, MAIL/RCPT/DATA, dot-stuffing, 8BITMIME/SMTPUTF8, optional PIPELINING) + kinetio driver + per-core pool with PoolStats, Wait, MaxLifetime, health ping
+//! SMTP client for mailo, on kinetio.
 //!
-//! Not built yet: this crate reserves its place in the workspace. See the
-//! porting plan for scope.
+//! * [`proto`]: the protocol without I/O (replies, EHLO extensions,
+//!   commands, dot-stuffing). Testable and fuzzable on its own.
+//! * [`Client`]: one connection. Implicit TLS, STARTTLS (never silently
+//!   skipped), AUTH PLAIN/LOGIN/XOAUTH2, PIPELINING, SIZE, 8BITMIME,
+//!   SMTPUTF8, per-recipient results. Uses io_uring receive queues when the
+//!   runtime has them and readiness polling otherwise.
+//! * [`Pool`]: reusable connections for one thread (kinetio runs one
+//!   runtime per core, so make one pool per core).
 #![forbid(unsafe_code)]
-#![cfg_attr(not(test), no_std)]
+
+pub mod client;
+pub mod pool;
+pub mod proto;
+pub mod tls;
+
+pub use client::{Client, Config, Credentials, Envelope, Error, Rejection, Security, Sent, Timeouts};
+pub use pool::{Pool, PoolConfig, PoolStats, Pooled};
+pub use proto::Reply;
