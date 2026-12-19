@@ -1,6 +1,6 @@
 [package]
 name = "mailo-smtp"
-description = "Sans-I/O client state machine"
+description = "SMTP client: sans-I/O protocol core, kinetio driver with STARTTLS and AUTH, and a per-core connection pool."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,9 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+kinetio.workspace = true
+kinetio-http-tls.workspace = true
+mailo-codec.workspace = true
 
 [lints]
 workspace = true
