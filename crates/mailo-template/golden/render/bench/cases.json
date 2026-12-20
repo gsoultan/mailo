@@ -1,0 +1,6 @@
+[
+ {"name":"handlebars mail","html":true,"tpl":"<p>Hi {{first}} ({{name}}),</p>{{#if items}}<table>{{#each items}}<tr><td>{{@index}}</td><td>{{sku}}</td><td>{{qty}}</td><td>{{#each tags}}{{this}}{{#unless @last}}, {{/unless}}{{else}}-{{/each}}</td><td>{{../user.name}} {{@root.user.address.city}}</td></tr>{{/each}}</table>{{else}}No items.{{/if}} Total {{price}} {{#with user}}{{name}} {{address.zip}}{{/with}}"},
+ {"name":"go text","html":false,"tpl":"Hi {{.first}} ({{.name}}),\n{{range $i, $it := .items}}{{$i}}. {{$it.sku}} x{{$it.qty}} {{range $it.tags}}{{.}} {{else}}-{{end}}\n{{end}}{{if gt .count 2.0}}many{{else}}few{{end}} {{printf \"%.2f\" .price}} {{len .strs}} {{with .user}}{{.name}} {{.address.city}}{{end}}"},
+ {"name":"go html","html":true,"tpl":"<p>Hi {{.first}} ({{.name}}),</p><table>{{range $i, $it := .items}}<tr><td>{{$i}}</td><td><a href=\"/sku/{{$it.sku}}?q={{$.name}}\" title=\"{{$it.sku}}\">{{$it.sku}}</a></td><td>{{$it.qty}}</td></tr>{{end}}</table><script>var u = {{.user}};</script>{{if .flag}}<b>{{.html}}</b>{{end}}"},
+ {"name":"date method","html":true,"tpl":"<p>Ordered {{ created_at.Format \"Jan 2, 2006 15:04\" \"Asia/Jakarta\" }}, ships {{ (start_at.In \"UTC\").Format \"Mon 02 Jan\" }} for {{ .first }}.</p>"}
+]

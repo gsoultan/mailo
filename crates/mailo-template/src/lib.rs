@@ -11,13 +11,29 @@
 //! Two differences are deliberate: `{{#each}}` over an object visits keys
 //! in the order the data has them, where Go's map order is random; and
 //! partials are not supported, as panmail registers none.
+//!
+//! [`GoTemplate`] is a port of Go's `text/template` and `html/template`
+//! (Go 1.24): the same lexer, parser, built-in functions, `fmt` verbs and
+//! error text, and in html mode the same contextual autoescaping, checked
+//! against Go's own output. [`Renderer`] is panmail's `Render`: method
+//! calls (`.Format`, `.In`) rewritten to Go templates, then Handlebars,
+//! then Go templates as the fallback, with a cache of parsed templates.
+//!
+//! Go grows its stack without bound; a native one cannot, so templates
+//! that nest more than 100 control structures or parentheses fail to
+//! parse, and a render that nests deeper than Go's template-call limit
+//! fails with Go's "exceeded maximum template depth" error. Warm renders
+//! allocate nothing beyond the output buffer.
 #![forbid(unsafe_code)]
 
 pub mod date;
+mod gotpl;
 mod hb;
 mod json;
+mod render;
 mod value;
 
+pub use render::Renderer;
 pub use value::Data;
 
 /// Why a template could not be parsed or rendered.
@@ -48,12 +64,40 @@ impl std::error::Error for Error {}
 #[derive(Debug, Default)]
 pub struct Scratch {
     hb: hb::Scratch,
+    go: gotpl::Scratch,
 }
 
 impl Scratch {
     /// Empty working memory.
     pub fn new() -> Scratch {
         Scratch::default()
+    }
+}
+
+/// A parsed Go template: text/template, or html/template with its
+/// contextual escaping, as panmail parses the templates raymond cannot
+/// render (`template.New("tpl").Funcs(formatDate, inZone).Parse(src)`).
+pub struct GoTemplate(gotpl::Template);
+
+impl GoTemplate {
+    /// Parse as Go's text/template does.
+    pub fn parse_text(src: &str) -> Result<GoTemplate, Error> {
+        gotpl::parse_text(src).map(GoTemplate).map_err(|e| Error::Parse(e.0))
+    }
+
+    /// Parse as Go's html/template does, and escape.
+    pub fn parse_html(src: &str) -> Result<GoTemplate, Error> {
+        gotpl::parse_html(src).map(GoTemplate).map_err(|e| Error::Parse(e.0))
+    }
+
+    /// Execute with `data`, appending to `out`. A failed render leaves
+    /// `out` as it was.
+    pub fn execute(&self, data: &Data, out: &mut Vec<u8>, scratch: &mut Scratch) -> Result<(), Error> {
+        let start = out.len();
+        gotpl::exec::execute(&self.0, data, out, &mut scratch.go).map_err(|e| {
+            out.truncate(start);
+            Error::Render(e)
+        })
     }
 }
 

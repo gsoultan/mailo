@@ -183,3 +183,148 @@ fn dates_never_panic() {
         }
     }
 }
+
+const GO_PIECES: &[&str] = &[
+    "{{",
+    "}}",
+    "{{-",
+    "-}}",
+    "{{/*",
+    "*/}}",
+    "{{end}}",
+    "{{else}}",
+    "{{if ",
+    "{{range ",
+    "{{with ",
+    "{{define \"x\"}}",
+    "{{template \"x\" .}}",
+    "{{block \"b\" .}}",
+    "{{break}}",
+    "{{continue}}",
+    " := ",
+    " = ",
+    "$x",
+    "$",
+    ".",
+    ".a.b",
+    "|",
+    "(",
+    ")",
+    "printf",
+    "\"%v %5.2f %q %x\"",
+    "index",
+    "slice",
+    "len",
+    "eq",
+    "lt",
+    "and",
+    "or",
+    "not",
+    "html",
+    "js",
+    "urlquery",
+    "call",
+    "nil",
+    "true",
+    "1e3",
+    "0x1F",
+    "'a'",
+    "`r`",
+    "-",
+    "<a href=\"",
+    "\">",
+    "<script>",
+    "</script>",
+    "<style>",
+    "</style>",
+    "onclick='",
+    "<!--",
+    "-->",
+    "/*",
+    "*/",
+    "//",
+    "`",
+    "${",
+    "<textarea>",
+    "srcset=\"",
+    "style=\"",
+    "url(",
+    "\\",
+    "&amp;",
+    "&#x3f;",
+    "?",
+    "#",
+    "=",
+    " ",
+    "\n",
+    "é",
+    "\u{0}",
+    "formatDate",
+    "inZone",
+    ".Format \"2006\"",
+    ".In \"Asia/Jakarta\"",
+    "(time.LoadLocation \"UTC\")",
+    "{{#if x}}",
+    "{{/if}}",
+    "{{{x}}}",
+];
+
+fn go_mutate(rng: &mut Rng, src: &str) -> String {
+    let mut s = mutate(rng, src).into_bytes();
+    for _ in 0..rng.below(3) {
+        let at = rng.below(s.len() + 1);
+        let p = GO_PIECES[rng.below(GO_PIECES.len())].as_bytes();
+        s.splice(at..at, p.iter().copied());
+    }
+    String::from_utf8_lossy(&s).into_owned()
+}
+
+fn seeds_of(corpus: &str) -> Vec<String> {
+    let mut seeds: Vec<String> = corpus
+        .lines()
+        .filter_map(|l| match Data::from_json(l).ok()?.get("t") {
+            Some(Data::Str(t)) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    seeds.dedup();
+    seeds
+}
+
+#[test]
+fn go_templates_never_panic() {
+    use mailo_template::GoTemplate;
+    let iters: usize = std::env::var("MAILO_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000);
+    let seeds = seeds_of(include_str!("data/gotpl.jsonl"));
+    let data = Data::from_json(include_str!("data/gotpl_data.json")).unwrap();
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let mut scratch = Scratch::new();
+    let mut out = Vec::new();
+    for i in 0..iters {
+        let seed = &seeds[rng.below(seeds.len())];
+        let src = go_mutate(&mut rng, seed);
+        let t = if i % 2 == 0 { GoTemplate::parse_text(&src) } else { GoTemplate::parse_html(&src) };
+        if let Ok(t) = t {
+            out.clear();
+            let _ = t.execute(&data, &mut out, &mut scratch);
+        }
+    }
+}
+
+#[test]
+fn renderer_never_panics() {
+    use mailo_template::Renderer;
+    let iters: usize = std::env::var("MAILO_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000);
+    let seeds = seeds_of(include_str!("data/render.jsonl"));
+    let data = Data::from_json(include_str!("data/render_data.json")).unwrap();
+    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut scratch = Scratch::new();
+    let mut r = Renderer::new();
+    let mut out = Vec::new();
+    for i in 0..iters {
+        let seed = &seeds[rng.below(seeds.len())];
+        let src = go_mutate(&mut rng, seed);
+        out.clear();
+        let _ = r.render(&src, &data, i % 2 == 0, &mut out, &mut scratch);
+    }
+}

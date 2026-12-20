@@ -14,7 +14,7 @@ kinetio and kinetio-http.
 | `mailo-addr` | RFC 5322 address parsing, lists, groups and folding. `no_std` |
 | `mailo-mime` | Renders messages (text, HTML, inline images, attachments) and parses them back |
 | `mailo-dkim` | DKIM signing and verification, RSA-SHA256 and Ed25519-SHA256 |
-| `mailo-template` | Handlebars that renders exactly as panmail's raymond does, checked case by case against raymond's own output; panmail's `.Format`/`.In` date helpers on a port of Go's time formatting, parsing and zone database |
+| `mailo-template` | Handlebars that renders exactly as panmail's raymond does, checked case by case against raymond's own output; panmail's `.Format`/`.In` date helpers on a port of Go's time formatting, parsing and zone database; Go's `text/template` and `html/template` (contextual autoescaping) checked against Go's output; `Renderer`, panmail's `Render` routing and cache |
 | `mailo` | Re-exports all of the above |
 
 The other crates in `crates/` (`mailo-smtp`, `mailo-imap`, `mailo-pop3`,
