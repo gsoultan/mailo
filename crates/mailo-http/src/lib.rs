@@ -1,4 +1,5 @@
-//! A small HTTP/1.1 client for provider APIs: one keep-alive connection
+//! A small HTTP/1.1 client for mail provider APIs (SendGrid, Mailgun,
+//! Postmark, SES) and AWS credential endpoints: one keep-alive connection
 //! to one host, over TCP or TLS, with every buffer reused.
 //!
 //! It is not a general HTTP client. It sends a request whose body is
@@ -6,6 +7,7 @@
 //! (`Content-Length`, `Transfer-Encoding`, `Connection`, `Retry-After`)
 //! and a bounded part of the body. A warm client allocates nothing per
 //! request.
+#![forbid(unsafe_code)]
 
 use std::fmt;
 use std::io;
@@ -18,7 +20,48 @@ use kinetio::time::timeout;
 use kinetio_http_tls::{ClientConfig, Connection};
 use mailo_smtp::tls::TlsStream;
 
-use crate::Error;
+/// Why a request failed.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Error {
+    /// Network failure.
+    Io(io::Error),
+    /// The request took longer than [`Options::timeout`].
+    Timeout,
+    /// TLS setup or handshake failed.
+    Tls(String),
+    /// The server's response is not valid HTTP/1.1.
+    Protocol(&'static str),
+    /// The request cannot be sent: a bad URL, path or header.
+    Invalid(&'static str),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Io(e) => write!(f, "connection failed: {e}"),
+            Error::Timeout => f.write_str("request timed out"),
+            Error::Tls(e) => write!(f, "TLS failed: {e}"),
+            Error::Protocol(what) => write!(f, "invalid HTTP response: {what}"),
+            Error::Invalid(what) => f.write_str(what),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Io(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Self {
+        Error::Io(e)
+    }
+}
 
 /// Longest status or header line accepted.
 const MAX_LINE: usize = 8 * 1024;
@@ -90,7 +133,7 @@ impl Endpoint {
 
 /// Whether `p` may go into a request line as it is: visible ASCII, no
 /// space, `?` or `#`.
-pub(crate) fn valid_path(p: &[u8]) -> bool {
+pub fn valid_path(p: &[u8]) -> bool {
     p.iter().all(|&c| (0x21..0x7f).contains(&c) && c != b'?' && c != b'#')
 }
 
@@ -659,7 +702,8 @@ fn status_line(l: &[u8]) -> Option<(u16, bool)> {
     Some((status, minor == b'1'))
 }
 
-pub(crate) fn parse_u64(v: &[u8]) -> Option<u64> {
+/// A decimal number of up to 19 digits.
+pub fn parse_u64(v: &[u8]) -> Option<u64> {
     if v.is_empty() || v.len() > 19 {
         return None;
     }
@@ -673,7 +717,8 @@ fn parse_hex(v: &[u8]) -> Option<u64> {
     v.iter().try_fold(0u64, |a, &c| Some(a * 16 + u64::from((c as char).to_digit(16)?)))
 }
 
-pub(crate) fn push_u64(out: &mut Vec<u8>, v: u64) {
+/// Append `v` in decimal.
+pub fn push_u64(out: &mut Vec<u8>, v: u64) {
     let mut buf = [0u8; 20];
     let mut i = buf.len();
     let mut n = v;
@@ -691,7 +736,7 @@ pub(crate) fn push_u64(out: &mut Vec<u8>, v: u64) {
 }
 
 /// `Retry-After`: delay seconds or an HTTP date.
-pub(crate) fn retry_after(v: &[u8]) -> Option<Duration> {
+pub fn retry_after(v: &[u8]) -> Option<Duration> {
     if let Some(s) = parse_u64(v) {
         return (s > 0).then(|| Duration::from_secs(s));
     }

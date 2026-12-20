@@ -14,6 +14,7 @@ kinetio and kinetio-http.
 | `mailo-addr` | RFC 5322 address parsing, lists, groups and folding. `no_std` |
 | `mailo-mime` | Renders messages (text, HTML, inline images, attachments) and parses them back |
 | `mailo-dkim` | DKIM signing and verification, RSA-SHA256 and Ed25519-SHA256 |
+| `mailo-http` | Small HTTP/1.1 keep-alive client on kinetio, over TCP or TLS, with no allocation per request once warm |
 | `mailo-providers` | SendGrid, Mailgun and Postmark senders on a keep-alive HTTP/1.1 client (TLS via rustls), with gsmail's retry rules and `Retry-After` |
 | `mailo` | Re-exports all of the above |
 

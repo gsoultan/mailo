@@ -158,6 +158,16 @@ name = "mailo-html"
 version = "0.1.0"
 
 [[package]]
+name = "mailo-http"
+version = "0.1.0"
+dependencies = [
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-smtp",
+ "mailo-time",
+]
+
+[[package]]
 name = "mailo-imap"
 version = "0.1.0"
 
@@ -188,9 +198,9 @@ dependencies = [
  "kinetio-http-tls",
  "mailo-addr",
  "mailo-codec",
+ "mailo-http",
  "mailo-mime",
  "mailo-smtp",
- "mailo-time",
 ]
 
 [[package]]

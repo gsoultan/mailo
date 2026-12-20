@@ -19,12 +19,12 @@ use std::fmt;
 use std::io;
 use std::time::Duration;
 
-pub mod http;
 mod json;
 pub mod mailgun;
 pub mod postmark;
 pub mod sendgrid;
 
+pub use mailo_http as http;
 pub use mailo_mime::{Attachment, Email};
 
 /// Longest error body kept in [`Error::Http`], as in gsmail.
@@ -108,6 +108,19 @@ impl std::error::Error for Error {
         match self {
             Error::Io(e) => Some(e),
             _ => None,
+        }
+    }
+}
+
+impl From<http::Error> for Error {
+    fn from(e: http::Error) -> Self {
+        match e {
+            http::Error::Io(e) => Error::Io(e),
+            http::Error::Timeout => Error::Timeout,
+            http::Error::Tls(e) => Error::Tls(e),
+            http::Error::Protocol(w) => Error::Protocol(w),
+            http::Error::Invalid(w) => Error::Invalid(w),
+            _ => Error::Protocol("unknown HTTP failure"),
         }
     }
 }
@@ -215,7 +228,7 @@ impl Core {
             let err = match self.http.request(&req).await {
                 Ok(r) if ok(r.status) => return Ok(()),
                 Ok(r) => Error::http(provider, &r),
-                Err(e) => e,
+                Err(e) => e.into(),
             };
             if !err.is_retryable() || attempt >= self.retry.max_retries {
                 return Err(err);

@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use mailo_providers::http::{Endpoint, HttpClient, Options, Request};
+use mailo_http::{Endpoint, HttpClient, Options, Request};
 
 struct Rng(u64);
 impl Rng {
