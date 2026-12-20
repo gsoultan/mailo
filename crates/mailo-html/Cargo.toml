@@ -1,6 +1,6 @@
 [package]
 name = "mailo-html"
-description = "Small HTML tokenizer for the Outlook rewrites"
+description = "Outlook-compatible HTML for mail bodies, as gsmail builds it"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+mailo-url.workspace = true
 
 [lints]
 workspace = true
