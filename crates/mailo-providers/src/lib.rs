@@ -1,12 +1,14 @@
-//! Email API senders for mailo, on kinetio: SendGrid, Mailgun and
-//! Postmark, the port of gsmail's `sendgrid`, `mailgun` and `postmark`
-//! packages.
+//! Email API senders for mailo, on kinetio: SendGrid, Mailgun, Postmark
+//! and Amazon SES, the port of gsmail's `sendgrid`, `mailgun`, `postmark`
+//! and `ses` packages.
 //!
 //! * [`http`]: a small HTTP/1.1 client with one keep-alive connection per
 //!   sender, over TCP or TLS. It allocates nothing per request once warm.
 //! * [`sendgrid::Sender`], [`mailgun::Sender`], [`postmark::Sender`]: build
 //!   each API's request body straight into a reused buffer (JSON or
 //!   multipart form), send it, and retry what is worth retrying.
+//! * [`ses::Sender`]: Amazon SES v2, signed with SigV4 by `mailo-aws`,
+//!   with credentials from the AWS default chain.
 //! * [`Error`]: classifies failures as gsmail's `HTTPError` does: 408,
 //!   429 and 5xx (and network failures) are transient, everything else is
 //!   permanent, and `Retry-After` is honoured.
@@ -23,6 +25,7 @@ mod json;
 pub mod mailgun;
 pub mod postmark;
 pub mod sendgrid;
+pub mod ses;
 
 pub use mailo_http as http;
 pub use mailo_mime::{Attachment, Email};

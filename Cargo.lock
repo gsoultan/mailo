@@ -136,6 +136,13 @@ dependencies = [
 [[package]]
 name = "mailo-aws"
 version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "kinetio",
+ "mailo-codec",
+ "mailo-http",
+ "mailo-time",
+]
 
 [[package]]
 name = "mailo-bounce"
@@ -197,10 +204,13 @@ dependencies = [
  "kinetio",
  "kinetio-http-tls",
  "mailo-addr",
+ "mailo-aws",
  "mailo-codec",
+ "mailo-dkim",
  "mailo-http",
  "mailo-mime",
  "mailo-smtp",
+ "mailo-time",
 ]
 
 [[package]]

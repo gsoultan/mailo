@@ -120,6 +120,35 @@ impl Endpoint {
         &self.host
     }
 
+    /// Port.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// The `Host` header value: the host (bracketed if IPv6) and the port
+    /// when it is not the scheme's default.
+    pub fn authority(&self) -> String {
+        let mut v = Vec::new();
+        self.push_authority(&mut v);
+        String::from_utf8(v).unwrap_or_default()
+    }
+
+    fn push_authority(&self, h: &mut Vec<u8>) {
+        let v6 = self.host.contains(':');
+        if v6 {
+            h.push(b'[');
+        }
+        h.extend_from_slice(self.host.as_bytes());
+        if v6 {
+            h.push(b']');
+        }
+        let default = if self.tls { 443 } else { 80 };
+        if self.port != default {
+            h.push(b':');
+            push_u64(h, u64::from(self.port));
+        }
+    }
+
     /// Whether requests use TLS.
     pub fn is_tls(&self) -> bool {
         self.tls
@@ -437,12 +466,7 @@ impl HttpClient {
             return Err(Error::Invalid("bad request path or method"));
         }
         h.extend_from_slice(b" HTTP/1.1\r\nHost: ");
-        h.extend_from_slice(self.ep.host.as_bytes());
-        let default = if self.ep.tls { 443 } else { 80 };
-        if self.ep.port != default {
-            h.push(b':');
-            push_u64(h, u64::from(self.ep.port));
-        }
+        self.ep.push_authority(h);
         h.extend_from_slice(b"\r\nUser-Agent: mailo\r\n");
         if !req.body.is_empty() || req.method == "POST" || req.method == "PUT" {
             h.extend_from_slice(b"Content-Length: ");

@@ -12,10 +12,13 @@ publish = false
 aws-lc-rs.workspace = true
 kinetio.workspace = true
 mailo-addr.workspace = true
+mailo-aws = { path = "../mailo-aws" }
 mailo-codec.workspace = true
+mailo-dkim.workspace = true
 mailo-http = { path = "../mailo-http" }
 mailo-mime.workspace = true
 mailo-smtp = { path = "../mailo-smtp" }
+mailo-time.workspace = true
 
 [dev-dependencies]
 kinetio-http-tls.workspace = true
