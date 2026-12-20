@@ -14,10 +14,11 @@ kinetio and kinetio-http.
 | `mailo-addr` | RFC 5322 address parsing, lists, groups and folding. `no_std` |
 | `mailo-mime` | Renders messages (text, HTML, inline images, attachments) and parses them back |
 | `mailo-dkim` | DKIM signing and verification, RSA-SHA256 and Ed25519-SHA256 |
+| `mailo-providers` | SendGrid, Mailgun and Postmark senders on a keep-alive HTTP/1.1 client (TLS via rustls), with gsmail's retry rules and `Retry-After` |
 | `mailo` | Re-exports all of the above |
 
 The other crates in `crates/` (`mailo-smtp`, `mailo-imap`, `mailo-pop3`,
-`mailo-aws`, `mailo-providers`, `mailo-template` and the rest) are
+`mailo-aws`, `mailo-template` and the rest) are
 placeholders for the next phases. Each one's doc comment gives its scope.
 
 The only outside dependency is `aws-lc-rs`, for RSA, Ed25519, SHA-256 and

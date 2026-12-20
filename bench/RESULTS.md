@@ -122,6 +122,24 @@ to 18x. What still falls short, and why:
 3. **Addresses** (8.7x) and **reused-buffer render** (13.2x): gsmail is
    already cheap here and each case is a few hundred nanoseconds.
 
+## Email API senders (mailo-providers) vs gsmail
+
+SendGrid-format sends (2 KB HTML) to a local Go `net/http` sink pinned to
+two other cores, 40,000 sends, client pinned to one core. Go is gsmail's
+`sendgrid.Sender` (`net/http`, GOMAXPROCS=1); mailo is
+`mailo_providers::sendgrid::Sender`, one sender per task. Run with
+`examples/provider_load.rs`.
+
+| Senders in flight | gsmail | mailo | Speed-up | Client CPU per send |
+|---|---|---|---|---|
+| 1 | 12,107/s | 21,031/s | 1.7x | |
+| 16 | 47,772/s | 123,133/s | 2.6x | 20.9 µs vs 8.0 µs |
+
+A warm sender makes 0 allocations per send (`tests/alloc.rs`), against
+gsmail's JSON marshalling and `net/http` request objects. One request is one
+write and one read on a kept-alive connection; at 16 in flight the Go sink
+is the limit, not the client.
+
 ## Correctness checks run alongside
 
 - Workspace tests pass on Rust 1.85, the declared minimum, and on 1.100,
