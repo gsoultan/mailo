@@ -97,8 +97,9 @@ dependencies = [
 
 [[package]]
 name = "kinetio"
-version = "0.2.0"
-source = "git+https://github.com/gsoultan/kinetio?branch=main#0c764934d31fa7024bc512e4da12241d77a02c51"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1294835010f0d90e1eda9251449c8e1eda1ee602244e3187d2459fe48ee9463"
 
 [[package]]
 name = "kinetio-http-tls"
