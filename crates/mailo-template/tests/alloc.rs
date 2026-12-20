@@ -1,0 +1,81 @@
+//! A warm render allocates nothing.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+#![allow(unsafe_code)]
+
+use mailo_template::{Data, Handlebars, Scratch};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct Counting;
+static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+thread_local!(static ON: Cell<bool> = const { Cell::new(false) });
+
+fn note() {
+    if ON.with(Cell::get) {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        note();
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        unsafe { System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        note();
+        unsafe { System.realloc(p, l, n) }
+    }
+}
+
+#[global_allocator]
+static A: Counting = Counting;
+
+fn counted(f: impl FnOnce()) -> usize {
+    let before = ALLOCS.load(Ordering::Relaxed);
+    ON.with(|c| c.set(true));
+    f();
+    ON.with(|c| c.set(false));
+    ALLOCS.load(Ordering::Relaxed) - before
+}
+
+const TPL: &str = r#"<p>Hi {{first}} ({{name}}),</p>
+{{#if items}}<table>
+{{#each items as |item i|}}
+  <tr class="{{#if @first}}first{{/if}}"><td>{{i}}</td><td>{{item.sku}}</td><td>{{qty}} x {{price}}</td>
+  <td>{{#each tags}}{{this}}{{#unless @last}}, {{/unless}}{{else}}-{{/each}}</td>
+  <td>{{lookup ../user "name"}} {{@root.user.address.city}} {{#with ../user.address}}{{zip}}{{/with}}</td></tr>
+{{/each}}
+</table>{{else}}No items.{{/if}}
+{{#if (equal first "Ana")}}Welcome back{{/if}} {{#with items}}{{sku}}{{/with}} {{one}} {{strs}}
+{{{quote}}} {{quote}} {{total}} {{big}} {{missing.deep}} {{#each user}}{{@key}}={{this}};{{/each}}"#;
+
+const DATA: &str = r#"{"first":"Ana","name":"Tom & Jerry","quote":"<b>'hi'</b>","total":1234.5,"big":1e21,
+"items":[{"sku":"A-1","qty":2,"price":9.99,"tags":["new","sale"]},{"sku":"B<2>","qty":1,"price":100,"tags":[]}],
+"user":{"name":"Bo","address":{"city":"Jakarta","zip":"10110"}},"one":{"only":"x"},"strs":["a","b"]}"#;
+
+#[test]
+fn warm_render_allocates_nothing() {
+    let tpl = Handlebars::parse(TPL).unwrap();
+    let data = Data::from_json(DATA).unwrap();
+    let mut scratch = Scratch::new();
+    let mut out = Vec::new();
+    for html in [true, false] {
+        let warm = counted(|| {
+            out.clear();
+            tpl.render(&data, html, &mut out, &mut scratch).unwrap();
+        });
+        assert!(!html || warm > 0, "the counter works");
+        let n = counted(|| {
+            for _ in 0..100 {
+                out.clear();
+                tpl.render(&data, html, &mut out, &mut scratch).unwrap();
+            }
+        });
+        assert_eq!(n, 0, "{n} allocations in 100 warm renders");
+        assert!(out.len() > 300);
+    }
+}
