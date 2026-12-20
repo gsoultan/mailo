@@ -23,7 +23,7 @@ mailo-mime = { path = "crates/mailo-mime", version = "0.1.0" }
 mailo-dkim = { path = "crates/mailo-dkim", version = "0.1.0" }
 # The runtime. Pinned to the branch that adds async DNS, BufStream and the
 # local sync primitives until it is merged and released.
-kinetio = { git = "https://github.com/gsoultan/kinetio", branch = "claude/project-thread-1ovzf0", default-features = false }
+kinetio = { git = "https://github.com/gsoultan/kinetio", branch = "main", default-features = false }
 # Sans-I/O rustls wrapper (rustls + aws-lc-rs: the one allowed crypto stack).
 kinetio-http-tls = { git = "https://github.com/gsoultan/kinetio-http" }
 

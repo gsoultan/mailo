@@ -98,7 +98,7 @@ dependencies = [
 [[package]]
 name = "kinetio"
 version = "0.2.0"
-source = "git+https://github.com/gsoultan/kinetio?branch=claude%2Fproject-thread-1ovzf0#7091b4534a0cc414779b660327e67e714a21cc57"
+source = "git+https://github.com/gsoultan/kinetio?branch=main#0c764934d31fa7024bc512e4da12241d77a02c51"
 
 [[package]]
 name = "kinetio-http-tls"
