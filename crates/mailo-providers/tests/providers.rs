@@ -115,8 +115,11 @@ fn server(tls: bool, h: impl FnMut(&Seen) -> Act + Send + 'static) -> (String, m
             });
         }
     });
-    let scheme = if tls { "https" } else { "http" };
-    (format!("{scheme}://localhost:{port}"), rx)
+    // TLS needs the name on the test certificate. Plain HTTP uses the
+    // address itself: on Windows `localhost` tries ::1 first, and a
+    // refused IPv6 connect there takes seconds.
+    let base = if tls { format!("https://localhost:{port}") } else { format!("http://127.0.0.1:{port}") };
+    (base, rx)
 }
 
 fn opts() -> Options {
@@ -347,7 +350,8 @@ fn silent_server_times_out() {
 fn tls_and_ping() {
     let (url, rx) = server(true, |_| reply("200 OK", "{}"));
     run(async {
-        let mut s = postmark::Sender::with_options("tok", &url, opts()).unwrap();
+        let o = Options { timeout: Duration::from_secs(10), ..opts() };
+        let mut s = postmark::Sender::with_options("tok", &url, o).unwrap();
         s.ping().await.unwrap();
         s.send(&email(&["a@example.com"], &[], &[]), &[]).await.unwrap();
     });
