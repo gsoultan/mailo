@@ -140,6 +140,10 @@ version = "0.1.0"
 [[package]]
 name = "mailo-bounce"
 version = "0.1.0"
+dependencies = [
+ "mailo-codec",
+ "mailo-mime",
+]
 
 [[package]]
 name = "mailo-codec"
@@ -235,6 +239,15 @@ version = "0.1.0"
 [[package]]
 name = "mailo-webhook"
 version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-bounce",
+ "mailo-codec",
+ "mailo-http",
+ "mailo-time",
+]
 
 [[package]]
 name = "once_cell"
