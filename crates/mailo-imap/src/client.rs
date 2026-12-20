@@ -1356,6 +1356,10 @@ impl Client {
             }
         }
         self.broken = false;
+        // A change that arrived while IDLE was being ended still counts.
+        if event == IdleEvent::Timeout && self.take_changed() {
+            return Ok(IdleEvent::Changed);
+        }
         Ok(event)
     }
 
