@@ -14,9 +14,10 @@ kinetio and kinetio-http.
 | `mailo-addr` | RFC 5322 address parsing, lists, groups and folding. `no_std` |
 | `mailo-mime` | Renders messages (text, HTML, inline images, attachments) and parses them back |
 | `mailo-dkim` | DKIM signing and verification, RSA-SHA256 and Ed25519-SHA256 |
+| `mailo-pop3` | POP3 client: STLS or implicit TLS, USER/PASS and AUTH (PLAIN, XOAUTH2, OAUTHBEARER), STAT, LIST, UIDL, RETR, TOP, DELE, RSET, with pipelined RETR and DELE batches |
 | `mailo` | Re-exports all of the above |
 
-The other crates in `crates/` (`mailo-smtp`, `mailo-imap`, `mailo-pop3`,
+The other crates in `crates/` (`mailo-smtp`, `mailo-imap`,
 `mailo-aws`, `mailo-providers`, `mailo-template` and the rest) are
 placeholders for the next phases. Each one's doc comment gives its scope.
 
