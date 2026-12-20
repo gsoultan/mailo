@@ -13,6 +13,7 @@
 //! partials are not supported, as panmail registers none.
 #![forbid(unsafe_code)]
 
+pub mod date;
 mod hb;
 mod json;
 mod value;

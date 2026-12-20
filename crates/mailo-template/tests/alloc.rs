@@ -79,3 +79,36 @@ fn warm_render_allocates_nothing() {
         assert!(out.len() > 300);
     }
 }
+
+#[test]
+fn warm_date_formatting_allocates_nothing() {
+    use mailo_template::date::format_date;
+    let values = [
+        Data::from("2026-12-01T09:30:00Z"),
+        Data::from("2026-12-01T09:30:00.123+07:00"),
+        Data::from("2026-12-01 09:30:00"),
+        Data::from(1_764_581_400_i64),
+        Data::from(1_764_581_400_123.0),
+    ];
+    let layouts = ["", "date", "DD/MM/YYYY HH:mm", "MMMM D, YYYY h:mm a ZZZ", "2026-12-01", "Jan 2, 2006"];
+    let zones = [None, Some("UTC"), Some("Asia/Jakarta"), Some("America/New_York")];
+    let mut out = Vec::with_capacity(4096);
+    let run = |out: &mut Vec<u8>| {
+        out.clear();
+        for v in &values {
+            for l in layouts {
+                for z in zones {
+                    format_date(v, l, z, out).unwrap();
+                }
+            }
+        }
+    };
+    run(&mut out);
+    let n = counted(|| {
+        for _ in 0..50 {
+            run(&mut out);
+        }
+    });
+    assert_eq!(n, 0, "{n} allocations formatting warm dates");
+    assert!(out.len() > 1000);
+}

@@ -126,3 +126,60 @@ fn never_panics() {
         let _ = Data::from_json(&json);
     }
 }
+
+#[test]
+fn dates_never_panic() {
+    use mailo_template::date::{Time, format_date, in_zone};
+    let iters: usize = std::env::var("MAILO_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000);
+    let mut seeds: Vec<String> = Vec::new();
+    for l in include_str!("data/dates.jsonl").lines() {
+        let c = Data::from_json(l).unwrap();
+        for k in ["l", "v", "o"] {
+            if let Some(Data::Str(s)) = c.get(k) {
+                seeds.push(s.clone());
+            }
+        }
+    }
+    seeds.sort();
+    seeds.dedup();
+    let zones =
+        ["", "UTC", "Asia/Jakarta", "America/New_York", "Australia/Lord_Howe", "Pacific/Chatham", "Etc/GMT+5", "x"];
+    let secs = [
+        i64::MIN,
+        i64::MIN / 2,
+        -62_135_596_800 - 1,
+        -1,
+        0,
+        1_764_581_400,
+        253_402_300_799 + 1,
+        i64::MAX / 2,
+        i64::MAX,
+    ];
+    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut out = Vec::new();
+    for i in 0..iters {
+        let (a, b) = (rng.below(seeds.len()), rng.below(seeds.len()));
+        let layout = mutate(&mut rng, &seeds[a]);
+        let value = mutate(&mut rng, &seeds[b]);
+        let zone = zones[rng.below(zones.len())];
+        out.clear();
+        let v = match i % 4 {
+            0 => Data::from(value.as_str()),
+            1 => Data::Num(f64::from_bits(rng.next())),
+            2 => Data::Int(rng.next() as i64),
+            _ => Data::Num((rng.next() % 20_000_000_000_000) as f64),
+        };
+        let _ = format_date(&v, &layout, Some(zone), &mut out);
+        let _ = in_zone(&v, zone).map(|t| t.write_string(&mut out));
+        if let Some(t) = Time::parse_go(&layout, &value) {
+            t.format_go(&layout, &mut out);
+            t.write_string(&mut out);
+        }
+        let sec = if i % 3 == 0 { secs[rng.below(secs.len())] } else { rng.next() as i64 };
+        if let Ok(t) = Time::from_unix(sec, rng.next() as u32).in_zone(zone) {
+            t.format_go(&layout, &mut out);
+            t.format(&layout, &mut out);
+            t.write_string(&mut out);
+        }
+    }
+}
