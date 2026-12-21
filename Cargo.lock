@@ -136,10 +136,21 @@ dependencies = [
 [[package]]
 name = "mailo-aws"
 version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "kinetio",
+ "mailo-codec",
+ "mailo-http",
+ "mailo-time",
+]
 
 [[package]]
 name = "mailo-bounce"
 version = "0.1.0"
+dependencies = [
+ "mailo-codec",
+ "mailo-mime",
+]
 
 [[package]]
 name = "mailo-codec"
@@ -158,6 +169,16 @@ name = "mailo-html"
 version = "0.1.0"
 dependencies = [
  "mailo-url",
+]
+
+[[package]]
+name = "mailo-http"
+version = "0.1.0"
+dependencies = [
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-smtp",
+ "mailo-time",
 ]
 
 [[package]]
@@ -188,10 +209,29 @@ version = "0.1.0"
 [[package]]
 name = "mailo-pop3"
 version = "0.1.0"
+dependencies = [
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-codec",
+ "mailo-smtp",
+]
 
 [[package]]
 name = "mailo-providers"
 version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-addr",
+ "mailo-aws",
+ "mailo-codec",
+ "mailo-dkim",
+ "mailo-http",
+ "mailo-mime",
+ "mailo-smtp",
+ "mailo-time",
+]
 
 [[package]]
 name = "mailo-sasl"
@@ -225,6 +265,15 @@ version = "0.1.0"
 [[package]]
 name = "mailo-webhook"
 version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-bounce",
+ "mailo-codec",
+ "mailo-http",
+ "mailo-time",
+]
 
 [[package]]
 name = "once_cell"
