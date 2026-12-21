@@ -16,10 +16,10 @@ kinetio and kinetio-http.
 | `mailo-dkim` | DKIM signing and verification, RSA-SHA256 and Ed25519-SHA256 |
 | `mailo-http` | Small HTTP/1.1 keep-alive client on kinetio, over TCP or TLS, with no allocation per request once warm |
 | `mailo-providers` | SendGrid, Mailgun and Postmark senders on a keep-alive HTTP/1.1 client (TLS via rustls), with gsmail's retry rules and `Retry-After` |
+| `mailo-smtp` | SMTP client (STARTTLS, AUTH, PIPELINING, BDAT, per-core pool) and SMTP server (submission or receiving: STARTTLS and implicit TLS, AUTH PLAIN/LOGIN, PIPELINING, CHUNKING, limits on everything) |
 | `mailo` | Re-exports all of the above |
 
-The other crates in `crates/` (`mailo-smtp`, `mailo-imap`, `mailo-pop3`,
-`mailo-aws`, `mailo-template` and the rest) are
+The other crates in `crates/` (`mailo-imap`, `mailo-pop3`, `mailo-aws`, `mailo-template` and the rest) are
 placeholders for the next phases. Each one's doc comment gives its scope.
 
 The only outside dependency is `aws-lc-rs`, for RSA, Ed25519, SHA-256 and

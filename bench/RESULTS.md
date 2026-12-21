@@ -155,3 +155,34 @@ is the limit, not the client.
   - mailo reads messages from lettre and mail-builder.
   - mailo verifies mail-auth DKIM signatures: RSA with three
     canonicalizations, and Ed25519 with 300 random keys.
+
+## SMTP server: mailo-smtp vs go-smtp
+
+The server that replaces emersion/go-smtp (panmail's SMTP submission).
+Both servers accept every message and drop it. Each runs on one core
+(`taskset -c 0`); the load generator (`crates/mailo-smtp/examples/smtp_load.rs`,
+16 connections, 2 KB messages, 5 seconds) runs on the other three. mailo
+runs with `KINETIO_SPIN_US=0`. go-smtp v0.25.1, `GOMAXPROCS=1`.
+
+| Client mode | go-smtp | mailo-smtp | Speed-up |
+|---|---:|---:|---:|
+| BDAT (CHUNKING: one write, one reply batch per message) | 28,831 msg/s | 69,172 msg/s | **2.4x** |
+| PIPELINING with DATA | 22,237 msg/s | 35,602 msg/s | **1.6x** |
+| One command per round trip | 13,827 msg/s | 17,941 msg/s | **1.3x** |
+| Peak memory (VmHWM) | 11.7 MB | 3.5 MB | 3.3x less |
+
+Both servers keep their core at 100%, and the time goes mostly to the
+kernel: with BDAT the server makes one `recvfrom` and one `sendto` per
+message (checked with `strace -c`), and loopback TCP delivery is charged to
+the sending core. The protocol work itself allocates nothing per message
+(`tests/server_alloc.rs`). So the gap to Go is bounded by the system calls
+both make, not by the parsing; BDAT is the larger win because it halves
+those calls and removes a round trip.
+
+Reproduce:
+
+```sh
+cargo build --release -p mailo-smtp --examples
+KINETIO_SPIN_US=0 taskset -c 0 target/release/examples/smtp_sink 2626 1 &
+taskset -c 1-3 target/release/examples/smtp_load 2626 16 5 chunking
+```
