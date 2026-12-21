@@ -1,6 +1,6 @@
 [package]
 name = "mailo-webhook"
-description = "SNS"
+description = "Provider webhooks: SNS/SES, SendGrid, Mailgun and Postmark event parsing and signature verification"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,15 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+aws-lc-rs.workspace = true
+kinetio.workspace = true
+mailo-bounce = { path = "../mailo-bounce" }
+mailo-codec.workspace = true
+mailo-http = { path = "../mailo-http" }
+mailo-time.workspace = true
+
+[dev-dependencies]
+kinetio-http-tls.workspace = true
 
 [lints]
 workspace = true

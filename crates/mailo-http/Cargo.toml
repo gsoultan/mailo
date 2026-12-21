@@ -1,0 +1,18 @@
+[package]
+name = "mailo-http"
+description = "A small zero-allocation HTTP/1.1 keep-alive client on kinetio, over TCP or TLS, for mail provider and AWS APIs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+kinetio.workspace = true
+kinetio-http-tls.workspace = true
+mailo-time.workspace = true
+mailo-smtp = { path = "../mailo-smtp" }
+
+[lints]
+workspace = true
