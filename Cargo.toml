@@ -25,7 +25,7 @@ mailo-dkim = { path = "crates/mailo-dkim", version = "0.1.0" }
 # local sync primitives until it is merged and released.
 kinetio = { version = "0.3", default-features = false }
 # Sans-I/O rustls wrapper (rustls + aws-lc-rs: the one allowed crypto stack).
-kinetio-http-tls = { git = "https://github.com/gsoultan/kinetio-http" }
+kinetio-http-tls = "0.1"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
