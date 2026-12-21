@@ -1,6 +1,23 @@
-//! Command encoder (tags, quoted/literal strings, modified UTF-7 mailbox names), response parser (CAPABILITY, untagged EXISTS/EXPUNGE/FETCH, ENVELOPE, BODYSTRUCTURE, BODY[] literals, SEARCH), SEARCH criteria builder, UID ops, STORE flags, COPY/MOVE/EXPUNGE, IDLE with DONE and 29-minute refresh
+//! IMAP client for mailo, on kinetio.
 //!
-//! Not built yet: this crate reserves its place in the workspace. See the
-//! porting plan for scope.
+//! * [`proto`]: the protocol without I/O (response parser with literals,
+//!   command encoding, modified UTF-7 mailbox names, SEARCH criteria,
+//!   sequence sets). Testable and fuzzable on its own.
+//! * [`Client`]: one connection. Implicit TLS or STARTTLS (never silently
+//!   skipped), LOGIN and AUTHENTICATE PLAIN/XOAUTH2/OAUTHBEARER (SASL-IR
+//!   when offered), SELECT/EXAMINE, UID SEARCH, FETCH, STORE, COPY, MOVE
+//!   (with a COPY/STORE/EXPUNGE fallback), EXPUNGE, LIST, APPEND
+//!   (LITERAL+ when offered) and IDLE (with a NOOP fallback).
+//!
+//! Every response is read whole (literals included) into one reused
+//! buffer and parsed in place, so a warm session allocates nothing per
+//! command, and every read has a time limit and a size limit.
 #![forbid(unsafe_code)]
-#![cfg_attr(not(test), no_std)]
+
+pub mod client;
+pub mod proto;
+
+pub use client::{
+    Capabilities, Client, Config, Credentials, Error, FlagOp, IdleEvent, Items, Mailbox, Security, Set, Timeouts,
+};
+pub use proto::Search;

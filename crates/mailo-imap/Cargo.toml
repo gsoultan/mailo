@@ -1,6 +1,6 @@
 [package]
 name = "mailo-imap"
-description = "Command encoder"
+description = "IMAP client on kinetio: sans-I/O protocol core (parser, encoder, modified UTF-7, SEARCH), and a client with STARTTLS, LOGIN/AUTHENTICATE, SELECT, UID SEARCH/FETCH/STORE/MOVE/EXPUNGE, APPEND, LIST and IDLE."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,11 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+kinetio.workspace = true
+kinetio-http-tls.workspace = true
+mailo-codec.workspace = true
+mailo-time.workspace = true
+mailo-smtp = { path = "../mailo-smtp" }
 
 [lints]
 workspace = true
