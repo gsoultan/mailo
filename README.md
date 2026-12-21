@@ -16,9 +16,10 @@ kinetio and kinetio-http.
 | `mailo-dkim` | DKIM signing and verification, RSA-SHA256 and Ed25519-SHA256 |
 | `mailo-template` | Handlebars that renders exactly as panmail's raymond does, checked case by case against raymond's own output; panmail's `.Format`/`.In` date helpers on a port of Go's time formatting, parsing and zone database; Go's `text/template` and `html/template` (contextual autoescaping) checked against Go's output; `Renderer`, panmail's `Render` routing and cache |
 | `mailo-smtp` | SMTP client (STARTTLS, AUTH, PIPELINING, BDAT, per-core pool) and SMTP server (submission or receiving: STARTTLS and implicit TLS, AUTH PLAIN/LOGIN, PIPELINING, CHUNKING, limits on everything) |
+| `mailo-imap` | IMAP client: STARTTLS or implicit TLS, LOGIN and AUTHENTICATE (PLAIN, XOAUTH2, OAUTHBEARER), SELECT, UID SEARCH/FETCH/STORE/COPY/MOVE/EXPUNGE, APPEND, LIST, IDLE |
 | `mailo` | Re-exports all of the above |
 
-The other crates in `crates/` (`mailo-imap`, `mailo-pop3`, `mailo-aws`, `mailo-providers` and the rest) are
+The other crates in `crates/` (`mailo-pop3`, `mailo-aws`, `mailo-providers` and the rest) are
 placeholders for the next phases. Each one's doc comment gives its scope.
 
 The only outside dependency is `aws-lc-rs`, for RSA, Ed25519, SHA-256 and
