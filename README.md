@@ -15,7 +15,6 @@ kinetio and kinetio-http.
 | `mailo-mime` | Renders messages (text, HTML, inline images, attachments) and parses them back |
 | `mailo-dkim` | DKIM signing and verification, RSA-SHA256 and Ed25519-SHA256 |
 | `mailo-template` | Handlebars that renders exactly as panmail's raymond does, checked case by case against raymond's own output; panmail's `.Format`/`.In` date helpers on a port of Go's time formatting, parsing and zone database |
-| `mailo-template` | Handlebars that renders exactly as panmail's raymond does, checked case by case against raymond's own output |
 | `mailo-smtp` | SMTP client (STARTTLS, AUTH, PIPELINING, BDAT, per-core pool) and SMTP server (submission or receiving: STARTTLS and implicit TLS, AUTH PLAIN/LOGIN, PIPELINING, CHUNKING, limits on everything) |
 | `mailo` | Re-exports all of the above |
 
