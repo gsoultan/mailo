@@ -163,6 +163,13 @@ dependencies = [
 [[package]]
 name = "mailo-imap"
 version = "0.1.0"
+dependencies = [
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-codec",
+ "mailo-smtp",
+ "mailo-time",
+]
 
 [[package]]
 name = "mailo-mime"
