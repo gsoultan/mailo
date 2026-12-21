@@ -16,10 +16,10 @@ kinetio and kinetio-http.
 | `mailo-dkim` | DKIM signing and verification, RSA-SHA256 and Ed25519-SHA256 |
 | `mailo-url` | URL parsing and printing exactly as Go 1.27's `net/url` does, checked against Go's output. `no_std` |
 | `mailo-html` | Outlook-compatible HTML as gsmail's `outlook` package builds it (the conversion panmail runs on every HTML body, plus the MSO builders) and gsmail's `IsHTML`, checked against gsmail's output. `no_std` |
+| `mailo-smtp` | SMTP client (STARTTLS, AUTH, PIPELINING, BDAT, per-core pool) and SMTP server (submission or receiving: STARTTLS and implicit TLS, AUTH PLAIN/LOGIN, PIPELINING, CHUNKING, limits on everything) |
 | `mailo` | Re-exports all of the above |
 
-The other crates in `crates/` (`mailo-smtp`, `mailo-imap`, `mailo-pop3`,
-`mailo-aws`, `mailo-providers`, `mailo-template` and the rest) are
+The other crates in `crates/` (`mailo-imap`, `mailo-pop3`, `mailo-aws`, `mailo-providers`, `mailo-template` and the rest) are
 placeholders for the next phases. Each one's doc comment gives its scope.
 
 The only outside dependency is `aws-lc-rs`, for RSA, Ed25519, SHA-256 and
