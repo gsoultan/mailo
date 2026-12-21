@@ -409,6 +409,29 @@ pub fn wipe(buf: &mut Vec<u8>) {
 /// that start with `.` doubled (RFC 5321 §4.5.2), and the `CRLF.CRLF`
 /// terminator. Returns whether the message has 8-bit bytes.
 pub fn dot_stuff(msg: &[u8], out: &mut Vec<u8>) -> bool {
+    let eight = lines(msg, out, true);
+    out.extend_from_slice(b".\r\n");
+    eight
+}
+
+/// Append `msg` as a BDAT chunk (RFC 3030): line endings normalised to
+/// CRLF as for [`dot_stuff`], but no stuffing and no terminator, since
+/// BDAT carries its length. Returns whether the message has 8-bit bytes.
+pub fn crlf_normalize(msg: &[u8], out: &mut Vec<u8>) -> bool {
+    lines(msg, out, false)
+}
+
+/// `BDAT len [LAST]`.
+pub fn bdat(out: &mut Vec<u8>, len: u64, last: bool) {
+    out.extend_from_slice(b"BDAT ");
+    push_u64(out, len);
+    if last {
+        out.extend_from_slice(b" LAST");
+    }
+    out.extend_from_slice(b"\r\n");
+}
+
+fn lines(msg: &[u8], out: &mut Vec<u8>, stuff: bool) -> bool {
     out.reserve(msg.len() + msg.len() / 64 + 5);
     let mut eight = false;
     let mut rest = msg;
@@ -423,7 +446,7 @@ pub fn dot_stuff(msg: &[u8], out: &mut Vec<u8>) -> bool {
         // A bare CR inside a line also ends a line: some servers treat it
         // as one, so normalise it rather than let the two views differ.
         for seg in line.split(|&c| c == b'\r') {
-            if seg.first() == Some(&b'.') {
+            if stuff && seg.first() == Some(&b'.') {
                 out.push(b'.');
             }
             out.extend_from_slice(seg);
@@ -431,7 +454,6 @@ pub fn dot_stuff(msg: &[u8], out: &mut Vec<u8>) -> bool {
         }
         rest = next;
     }
-    out.extend_from_slice(b".\r\n");
     eight
 }
 
