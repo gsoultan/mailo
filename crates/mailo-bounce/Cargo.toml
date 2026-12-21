@@ -1,6 +1,6 @@
 [package]
 name = "mailo-bounce"
-description = "DSN"
+description = "Delivery status notification (RFC 3464) and abuse report (RFC 5965 ARF) parsing, with hard/soft classification"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+mailo-codec.workspace = true
+mailo-mime.workspace = true
 
 [lints]
 workspace = true

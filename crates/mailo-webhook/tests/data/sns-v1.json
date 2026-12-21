@@ -1,0 +1,12 @@
+{
+  "UnsubscribeURL": "https://sns.us-west-2.amazonaws.com/?Action=Unsubscribe",
+  "Timestamp": "2026-12-14T00:54:06.655Z",
+  "Message": "{\"notificationType\":\"Bounce\",\"bounce\":{\"bounceType\":\"Permanent\",\"bouncedRecipients\":[{\"emailAddress\":\"jane@example.com\"}]},\"mail\":{\"messageId\":\"m\\u00e9\"}}",
+  "Subject": "Amazon SES Email Event Notification",
+  "TopicArn": "arn:aws:sns:us-west-2:123456789012:MyTopic",
+  "MessageId": "22b80b92-fdea-4c2c-8f9d-bdfb0c7bf324",
+  "Type": "Notification",
+  "SignatureVersion": "1",
+  "Signature": "aDssOdauIcL12qXZtGyO4RIclqmxzwFgCPiVF8bVvqlOANQBaVOStO13SLT46iKc4PqKppSp4aYImRtn4/EThIbg0Y2JwtXZ0GUW/GaS+tDqlff2HI9FEoudw1aG0XGqQzHXQ7/vLWtLjTsy9mt7zO/1tJIWgiU5DEBLivB9lt5LIetO9e/k83k8zowUEEe/l4kM+WaPA3zxAJ/vPoZINOlTZhtkhUwBOiSs0lqsla3ihkk5ebfjU+pZSa/WgE0NwR6N4yI8rNQZnBV3UzK7Xa5/kC5TagS3DaqXGwKUJpzVDiq0jtHH3J8AlJ9SrD0z6hcdFIUluTprvIAe8mFLIA==",
+  "SigningCertURL": "https://sns.us-west-2.amazonaws.com/SimpleNotificationService-test.pem"
+}
