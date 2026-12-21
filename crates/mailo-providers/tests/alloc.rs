@@ -1,6 +1,7 @@
 //! Sending on a warm sender allocates nothing on the client's thread:
 //! building the JSON or multipart body, the request, and reading the
-//! response, for SendGrid, Postmark and Mailgun.
+//! response, for SendGrid, Postmark, Mailgun and SES (raw and simple,
+//! SigV4-signed).
 #![allow(unsafe_code)] // the counting allocator only
 #![allow(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -12,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use mailo_providers::http::Options;
-use mailo_providers::{Attachment, Email, mailgun, postmark, sendgrid};
+use mailo_providers::{Attachment, Email, mailgun, postmark, sendgrid, ses};
 
 struct Counting;
 static ALLOCS: AtomicUsize = AtomicUsize::new(0);
@@ -105,6 +106,9 @@ fn sends_allocate_nothing_after_warm_up() {
         let mut sg = sendgrid::Sender::with_options("k", &url, Options::default()).unwrap();
         let mut pm = postmark::Sender::with_options("k", &url, Options::default()).unwrap();
         let mut mg = mailgun::Sender::with_options("d.com", "k", &url, Options::default()).unwrap();
+        let creds = mailo_aws::Provider::fixed(mailo_aws::Credentials::new("AKIATEST", "secret"));
+        let mut aws = ses::Sender::with_options("us-east-1", creds, Some(&url), Options::default()).unwrap();
+        let simple = Email { html: b"", headers: &[], attachments: &[], ..e };
         for round in 0..ROUNDS + 3 {
             if round == 3 {
                 ON.with(|o| o.set(true));
@@ -112,6 +116,8 @@ fn sends_allocate_nothing_after_warm_up() {
             sg.send(&e, &["audit@example.com"]).await.unwrap();
             pm.send(&e, &["audit@example.com"]).await.unwrap();
             mg.send(&e, &["audit@example.com"]).await.unwrap();
+            aws.send(&e, &["audit@example.com"]).await.unwrap();
+            aws.send(&simple, &[]).await.unwrap();
         }
         ON.with(|o| o.set(false));
     });
