@@ -195,6 +195,12 @@ version = "0.1.0"
 [[package]]
 name = "mailo-pop3"
 version = "0.1.0"
+dependencies = [
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-codec",
+ "mailo-smtp",
+]
 
 [[package]]
 name = "mailo-providers"
