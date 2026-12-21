@@ -17,7 +17,6 @@ kinetio and kinetio-http.
 | `mailo-http` | Small HTTP/1.1 keep-alive client on kinetio, over TCP or TLS, with no allocation per request once warm |
 | `mailo-aws` | AWS SigV4 signing and the AWS default credential chain (environment, profiles, `credential_process`, assume-role, web identity, ECS/EKS, EC2 IMDSv2) without the AWS SDK |
 | `mailo-providers` | SendGrid, Mailgun, Postmark and Amazon SES senders on a keep-alive HTTP/1.1 client (TLS via rustls), with gsmail's retry rules and `Retry-After` |
-| `mailo-providers` | SendGrid, Mailgun and Postmark senders on a keep-alive HTTP/1.1 client (TLS via rustls), with gsmail's retry rules and `Retry-After` |
 | `mailo-smtp` | SMTP client (STARTTLS, AUTH, PIPELINING, BDAT, per-core pool) and SMTP server (submission or receiving: STARTTLS and implicit TLS, AUTH PLAIN/LOGIN, PIPELINING, CHUNKING, limits on everything) |
 | `mailo` | Re-exports all of the above |
 
