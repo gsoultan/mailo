@@ -104,6 +104,11 @@ pub struct Config {
     /// Use io_uring send/receive queues (RingStream) when the runtime has a
     /// buffer pool; PollStream otherwise. On by default.
     pub prefer_ring: bool,
+    /// Send with BDAT (RFC 3030) when the server offers CHUNKING and
+    /// PIPELINING: the envelope and the message go in one write and come
+    /// back as one batch of replies, a round trip less than DATA, and the
+    /// message is not dot-stuffed. On by default.
+    pub chunking: bool,
 }
 
 impl Config {
@@ -119,6 +124,7 @@ impl Config {
             tls: None,
             timeouts: Timeouts::default(),
             prefer_ring: true,
+            chunking: true,
         }
     }
 }
@@ -235,7 +241,7 @@ pub struct Envelope<'a> {
 }
 
 /// The raw socket, with or without io_uring queues.
-enum Raw {
+pub(crate) enum Raw {
     Poll(PollStream<TcpStream>),
     Ring(RingStream<TcpStream>),
 }
@@ -271,9 +277,9 @@ impl AsyncWrite for Raw {
 }
 
 /// The connection: plain, or TLS over the raw socket.
-enum Transport {
-    Plain(Raw),
-    Tls(Box<TlsStream<Raw>>),
+pub(crate) enum Transport<S = Raw> {
+    Plain(S),
+    Tls(Box<TlsStream<S>>),
     /// Only while STARTTLS swaps the stream.
     Closed,
 }
@@ -282,7 +288,7 @@ fn closed() -> io::Error {
     io::Error::new(io::ErrorKind::NotConnected, "SMTP connection closed")
 }
 
-impl AsyncRead for Transport {
+impl<S: AsyncRead + AsyncWrite> AsyncRead for Transport<S> {
     fn poll_read(&mut self, cx: &mut Context<'_>, dst: &mut [u8]) -> Poll<io::Result<usize>> {
         match self {
             Transport::Plain(s) => s.poll_read(cx, dst),
@@ -292,7 +298,7 @@ impl AsyncRead for Transport {
     }
 }
 
-impl AsyncWrite for Transport {
+impl<S: AsyncRead + AsyncWrite> AsyncWrite for Transport<S> {
     fn poll_write(&mut self, cx: &mut Context<'_>, src: &[u8]) -> Poll<io::Result<usize>> {
         match self {
             Transport::Plain(s) => s.poll_write(cx, src),
@@ -327,6 +333,8 @@ pub struct Client {
     scratch: Vec<u8>,
     timeouts: Timeouts,
     tls: bool,
+    /// Use BDAT when offered.
+    chunking: bool,
     /// A command failed mid-way: the session state is unknown.
     broken: bool,
 }
@@ -397,6 +405,7 @@ impl Client {
             scratch: Vec::new(),
             timeouts: cfg.timeouts,
             tls,
+            chunking: cfg.chunking,
             broken: false,
         };
         c.expect("greeting", 220).await?;
@@ -438,6 +447,7 @@ impl Client {
             scratch: Vec::new(),
             timeouts: Timeouts::default(),
             tls: false,
+            chunking: false,
             broken: true,
         }
     }
@@ -582,8 +592,13 @@ impl Client {
         if utf8 && !self.ext.smtputf8 {
             return Err(Error::Unsupported("SMTPUTF8 (an address is not ASCII)"));
         }
+        let chunked = self.chunking && self.ext.chunking && self.ext.pipelining;
         self.data.clear();
-        let eight = proto::dot_stuff(message, &mut self.data);
+        let eight = if chunked {
+            proto::crlf_normalize(message, &mut self.data)
+        } else {
+            proto::dot_stuff(message, &mut self.data)
+        };
         let size = self.data.len() as u64;
         if let Some(limit) = self.ext.size.filter(|&l| l > 0) {
             if size > limit {
@@ -597,6 +612,44 @@ impl Client {
         };
 
         let mut sent = Sent::default();
+        if chunked {
+            // One write: MAIL, every RCPT, BDAT and the message. The
+            // server reads the chunk whatever it thinks of the envelope,
+            // so a refusal leaves the session in step.
+            self.out.clear();
+            proto::mail_from(&mut self.out, env.from, params);
+            for to in env.to {
+                proto::rcpt_to(&mut self.out, to);
+            }
+            proto::bdat(&mut self.out, size, true);
+            let limit = self.timeouts.data;
+            let (io, out, data) = (&mut self.io, &self.out, &self.data);
+            with_timeout(limit, "BDAT", async {
+                io.write_all(out).await?;
+                io.write_all(data).await?;
+                io.flush().await?;
+                Ok(())
+            })
+            .await?;
+            let r = self.read_reply(self.timeouts.command).await?;
+            let mail_err = (!r.is_positive()).then(|| rejected("MAIL FROM", &r));
+            for to in env.to {
+                let r = self.read_reply(self.timeouts.command).await?;
+                recipient(&mut sent, to, &r);
+            }
+            let r = self.read_reply(limit).await?;
+            let body_ok = r.is_positive();
+            if let Some(e) = mail_err {
+                return Err(e);
+            }
+            if sent.accepted == 0 {
+                return Err(Error::NoRecipients(sent.rejected));
+            }
+            if !body_ok {
+                return Err(rejected("message", &r));
+            }
+            return Ok(sent);
+        }
         if self.ext.pipelining {
             // One write: MAIL, every RCPT, DATA. Then the replies, in order.
             self.out.clear();
