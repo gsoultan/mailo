@@ -1,6 +1,6 @@
 [package]
 name = "mailo-pop3"
-description = "USER/PASS, AUTH, STAT/LIST/UIDL/RETR/TOP/DELE/QUIT, dot-unstuffing"
+description = "POP3 client on kinetio: sans-I/O protocol core (status lines, CAPA, dot-unstuffing) and a client with STLS, USER/PASS, AUTH PLAIN/XOAUTH2/OAUTHBEARER, STAT/LIST/UIDL/RETR/TOP/DELE and pipelining."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,10 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+kinetio.workspace = true
+kinetio-http-tls.workspace = true
+mailo-codec.workspace = true
+mailo-smtp = { path = "../mailo-smtp" }
 
 [lints]
 workspace = true
