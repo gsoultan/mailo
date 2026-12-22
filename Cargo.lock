@@ -123,7 +123,9 @@ dependencies = [
  "mailo-addr",
  "mailo-codec",
  "mailo-dkim",
+ "mailo-imap",
  "mailo-mime",
+ "mailo-smtp",
  "mailo-time",
 ]
 

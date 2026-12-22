@@ -11,6 +11,9 @@ edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0"
 repository = "https://github.com/gsoultan/mailo"
+readme = "README.md"
+keywords = ["email", "smtp", "imap", "mime", "dkim"]
+categories = ["email", "network-programming"]
 
 # The only third-party crate the library may use: aws-lc-rs, for
 # cryptography, the same one kinetio-http already depends on.
@@ -21,6 +24,8 @@ mailo-time = { path = "crates/mailo-time", version = "0.1.0" }
 mailo-addr = { path = "crates/mailo-addr", version = "0.1.0" }
 mailo-mime = { path = "crates/mailo-mime", version = "0.1.0" }
 mailo-dkim = { path = "crates/mailo-dkim", version = "0.1.0" }
+mailo-smtp = { path = "crates/mailo-smtp", version = "0.1.0" }
+mailo-imap = { path = "crates/mailo-imap", version = "0.1.0" }
 # The runtime. Pinned to the branch that adds async DNS, BufStream and the
 # local sync primitives until it is merged and released.
 kinetio = { version = "0.3", default-features = false }

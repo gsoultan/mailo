@@ -1,11 +1,13 @@
 [package]
 name = "mailo"
-description = "Email for Rust on kinetio: render, parse and sign messages with zero allocations on the hot path."
+description = "Email for Rust on kinetio: render, parse and DKIM-sign messages with zero allocations, and send and read them over SMTP and IMAP."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 readme = "../../README.md"
 
 [dependencies]
@@ -14,6 +16,15 @@ mailo-time.workspace = true
 mailo-addr.workspace = true
 mailo-mime.workspace = true
 mailo-dkim.workspace = true
+mailo-smtp = { workspace = true, optional = true }
+mailo-imap = { workspace = true, optional = true }
+
+[features]
+default = ["smtp", "imap"]
+## SMTP client and server (`mailo::smtp`), on kinetio.
+smtp = ["dep:mailo-smtp"]
+## IMAP client (`mailo::imap`), on kinetio.
+imap = ["dep:mailo-imap"]
 
 [lints]
 workspace = true

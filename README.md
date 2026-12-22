@@ -3,9 +3,55 @@
 A Rust port of [gsmail](https://github.com/gsoultan/gsmail), built for the
 [kinetio](https://github.com/gsoultan/kinetio) thread-per-core runtime.
 
-This first phase holds the core crates. None of them do I/O, so they work
-with any runtime. The SMTP, IMAP, POP3 and provider clients come next, on
-kinetio and kinetio-http.
+The message core (rendering, parsing, DKIM) does no I/O, so it works with
+any runtime. SMTP and IMAP run on kinetio. POP3 and the provider APIs come
+next.
+
+## Quick start
+
+```toml
+[dependencies]
+mailo = "0.1"
+kinetio = "0.3"
+```
+
+```rust
+use mailo::smtp::{Client, Config, Credentials, Envelope, Security};
+use mailo::{Email, Renderer};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut renderer = Renderer::new();
+    let message = renderer
+        .render(&Email {
+            from: "me@example.com",
+            to: &["you@example.com"],
+            subject: "Hello from mailo",
+            text: b"It works.",
+            ..Email::default()
+        })?
+        .to_vec();
+
+    // Port 587 with STARTTLS. For port 465 use Security::Implicit (the default).
+    let mut cfg = Config::new("smtp.example.com", 587);
+    cfg.security = Security::StartTls;
+    cfg.credentials = Some(Credentials::Password {
+        user: "me@example.com".into(),
+        pass: std::env::var("SMTP_PASS")?,
+    });
+
+    kinetio::block_on(async {
+        let mut client = Client::connect(&cfg).await?;
+        let env = Envelope { from: "me@example.com", to: &["you@example.com"] };
+        let sent = client.send(&env, &message).await?;
+        println!("accepted: {}, rejected: {:?}", sent.accepted, sent.rejected);
+        client.quit().await;
+        Ok(())
+    })
+}
+```
+
+To send many messages, keep a `mailo::smtp::Pool` per core instead of
+connecting each time.
 
 | Crate | What it does |
 |---|---|
@@ -16,13 +62,14 @@ kinetio and kinetio-http.
 | `mailo-dkim` | DKIM signing and verification, RSA-SHA256 and Ed25519-SHA256 |
 | `mailo-imap` | IMAP client: STARTTLS or implicit TLS, LOGIN and AUTHENTICATE (PLAIN, XOAUTH2, OAUTHBEARER), SELECT, UID SEARCH/FETCH/STORE/COPY/MOVE/EXPUNGE, APPEND, LIST, IDLE |
 | `mailo-smtp` | SMTP client (STARTTLS, AUTH, PIPELINING, BDAT, per-core pool) and SMTP server (submission or receiving: STARTTLS and implicit TLS, AUTH PLAIN/LOGIN, PIPELINING, CHUNKING, limits on everything) |
-| `mailo` | Re-exports all of the above |
+| `mailo` | Re-exports all of the above. SMTP and IMAP sit behind the `smtp` and `imap` features, on by default |
 
 The other crates in `crates/` (`mailo-pop3`, `mailo-aws`, `mailo-providers`, `mailo-template` and the rest) are
-placeholders for the next phases. Each one's doc comment gives its scope.
+placeholders for the next phases and are not published. Each one's doc comment gives its scope.
 
-The only outside dependency is `aws-lc-rs`, for RSA, Ed25519, SHA-256 and
-random numbers.
+Outside dependencies: `aws-lc-rs` for RSA, Ed25519, SHA-256 and random
+numbers, and, for SMTP and IMAP, the kinetio runtime and `kinetio-http-tls`
+(rustls on the same aws-lc-rs).
 
 ## Rules the code follows
 

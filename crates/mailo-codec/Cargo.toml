@@ -1,10 +1,14 @@
 [package]
 name = "mailo-codec"
+description = "Base64, quoted-printable, hex and RFC 2047 encoded words for mailo, no_std."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [features]
 default = ["std"]

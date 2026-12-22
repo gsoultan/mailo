@@ -1,10 +1,14 @@
 [package]
 name = "mailo-addr"
+description = "RFC 5322 address parsing, lists, groups and header folding for mailo, no_std."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
 mailo-codec.workspace = true
