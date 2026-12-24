@@ -8,6 +8,13 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+default = ["tzdata"]
+# Build in the IANA zone database (Go's zoneinfo.zip, 400 KB), as panmail
+# builds in time/tzdata, for hosts without zone files. Without it, zones
+# are read only from ZONEINFO and the system's zoneinfo directories.
+tzdata = []
+
 [dependencies]
 
 [lints]

@@ -5,15 +5,15 @@
 use mailo_template::{Data, Handlebars, Scratch};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Counting;
-static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+// Per thread, so that tests running side by side do not count each other.
 thread_local!(static ON: Cell<bool> = const { Cell::new(false) });
+thread_local!(static ALLOCS: Cell<usize> = const { Cell::new(0) });
 
 fn note() {
     if ON.with(Cell::get) {
-        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        ALLOCS.with(|a| a.set(a.get() + 1));
     }
 }
 
@@ -35,11 +35,11 @@ unsafe impl GlobalAlloc for Counting {
 static A: Counting = Counting;
 
 fn counted(f: impl FnOnce()) -> usize {
-    let before = ALLOCS.load(Ordering::Relaxed);
+    let before = ALLOCS.with(Cell::get);
     ON.with(|c| c.set(true));
     f();
     ON.with(|c| c.set(false));
-    ALLOCS.load(Ordering::Relaxed) - before
+    ALLOCS.with(Cell::get) - before
 }
 
 const TPL: &str = r#"<p>Hi {{first}} ({{name}}),</p>
@@ -78,4 +78,37 @@ fn warm_render_allocates_nothing() {
         assert_eq!(n, 0, "{n} allocations in 100 warm renders");
         assert!(out.len() > 300);
     }
+}
+
+#[test]
+fn warm_date_formatting_allocates_nothing() {
+    use mailo_template::date::format_date;
+    let values = [
+        Data::from("2026-12-01T09:30:00Z"),
+        Data::from("2026-12-01T09:30:00.123+07:00"),
+        Data::from("2026-12-01 09:30:00"),
+        Data::from(1_764_581_400_i64),
+        Data::from(1_764_581_400_123.0),
+    ];
+    let layouts = ["", "date", "DD/MM/YYYY HH:mm", "MMMM D, YYYY h:mm a ZZZ", "2026-12-01", "Jan 2, 2006"];
+    let zones = [None, Some("UTC"), Some("Asia/Jakarta"), Some("America/New_York")];
+    let mut out = Vec::with_capacity(4096);
+    let run = |out: &mut Vec<u8>| {
+        out.clear();
+        for v in &values {
+            for l in layouts {
+                for z in zones {
+                    format_date(v, l, z, out).unwrap();
+                }
+            }
+        }
+    };
+    run(&mut out);
+    let n = counted(|| {
+        for _ in 0..50 {
+            run(&mut out);
+        }
+    });
+    assert_eq!(n, 0, "{n} allocations formatting warm dates");
+    assert!(out.len() > 1000);
 }
