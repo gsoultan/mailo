@@ -104,7 +104,8 @@ checksum = "b1294835010f0d90e1eda9251449c8e1eda1ee602244e3187d2459fe48ee9463"
 [[package]]
 name = "kinetio-http-tls"
 version = "0.1.0"
-source = "git+https://github.com/gsoultan/kinetio-http#9cfa6350d8da396b5aa21a8dbfac54a5a920df93"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c164016193e9d44f2da7c0449fe1ef1a7cef732811cd4ec1a6fc2ffceca6f2ee"
 dependencies = [
  "rustls",
 ]
@@ -122,7 +123,11 @@ dependencies = [
  "mailo-addr",
  "mailo-codec",
  "mailo-dkim",
+ "mailo-imap",
  "mailo-mime",
+ "mailo-pop3",
+ "mailo-providers",
+ "mailo-smtp",
  "mailo-time",
 ]
 

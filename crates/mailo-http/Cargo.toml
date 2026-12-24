@@ -6,13 +6,15 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
 kinetio.workspace = true
 kinetio-http-tls.workspace = true
 mailo-time.workspace = true
-mailo-smtp = { path = "../mailo-smtp" }
+mailo-smtp.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,69 @@
+name: Publish
+
+# Publishes every mailo crate to crates.io when a release tag (v1.2.3) is
+# pushed. `cargo publish --workspace` uploads them in dependency order and
+# skips crates marked `publish = false` (the placeholders); the bench
+# crate is outside the workspace, so it is never published. Crates whose
+# version is already on crates.io are left out, so a run that stopped halfway
+# can simply be run again.
+#
+# Run it by hand (Actions > Publish > Run workflow) and name a crate in
+# `package` to publish only that one, e.g. mailo-smtp.
+#
+# Needs a crates.io API token (scopes: publish-new, publish-update) stored
+# as the CRATES_IO_TOKEN repository secret.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "Publish only this crate (e.g. mailo-smtp). Leave empty for every crate."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - name: Check the tag matches the workspace version
+        if: github.ref_type == 'tag'
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$version" != "$tag" ]; then
+            echo "::error::Cargo.toml is version $version but the release tag is $GITHUB_REF_NAME"
+            exit 1
+          fi
+      - run: cargo test --workspace --release --locked
+      - name: Publish one crate
+        if: inputs.package != ''
+        run: cargo publish -p "$PACKAGE" --locked
+        env:
+          PACKAGE: ${{ inputs.package }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+      - name: Publish (in dependency order, skipping versions already out)
+        if: inputs.package == ''
+        run: |
+          excludes=()
+          while read -r name version; do
+            path="${name:0:2}/${name:2:2}/${name}"
+            if curl -sf "https://index.crates.io/${path}" | grep -q "\"vers\":\"${version}\""; then
+              echo "$name $version is already on crates.io; skipping it"
+              excludes+=(--exclude "$name")
+            fi
+          done < <(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.publish != []) | "\(.name) \(.version)"')
+          cargo publish --workspace --locked "${excludes[@]}"
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}

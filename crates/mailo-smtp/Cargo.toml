@@ -1,12 +1,14 @@
 [package]
 name = "mailo-smtp"
-description = "SMTP client: sans-I/O protocol core, kinetio driver with STARTTLS and AUTH, and a per-core connection pool."
+description = "SMTP client and server for mailo: sans-I/O protocol core, kinetio driver with STARTTLS and AUTH, and a per-core connection pool."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
 kinetio.workspace = true
