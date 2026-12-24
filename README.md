@@ -60,11 +60,14 @@ connecting each time.
 | `mailo-addr` | RFC 5322 address parsing, lists, groups and folding. `no_std` |
 | `mailo-mime` | Renders messages (text, HTML, inline images, attachments) and parses them back |
 | `mailo-dkim` | DKIM signing and verification, RSA-SHA256 and Ed25519-SHA256 |
-| `mailo-imap` | IMAP client: STARTTLS or implicit TLS, LOGIN and AUTHENTICATE (PLAIN, XOAUTH2, OAUTHBEARER), SELECT, UID SEARCH/FETCH/STORE/COPY/MOVE/EXPUNGE, APPEND, LIST, IDLE |
+| `mailo-pop3` | POP3 client: STLS or implicit TLS, USER/PASS and AUTH (PLAIN, XOAUTH2, OAUTHBEARER), STAT, LIST, UIDL, RETR, TOP, DELE, RSET, with pipelined RETR and DELE batches |
 | `mailo-smtp` | SMTP client (STARTTLS, AUTH, PIPELINING, BDAT, per-core pool) and SMTP server (submission or receiving: STARTTLS and implicit TLS, AUTH PLAIN/LOGIN, PIPELINING, CHUNKING, limits on everything) |
-| `mailo` | Re-exports all of the above. SMTP and IMAP sit behind the `smtp` and `imap` features, on by default |
+| `mailo-imap` | IMAP client: STARTTLS or implicit TLS, LOGIN and AUTHENTICATE (PLAIN, XOAUTH2, OAUTHBEARER), SELECT, UID SEARCH/FETCH/STORE/COPY/MOVE/EXPUNGE, APPEND, LIST, IDLE |
+| `mailo-http` | Small HTTP/1.1 keep-alive client on kinetio, over TCP or TLS, with no allocation per request once warm |
+| `mailo-providers` | SendGrid, Mailgun and Postmark senders on a keep-alive HTTP/1.1 client (TLS via rustls), with gsmail's retry rules and `Retry-After` |
+| `mailo` | Re-exports all of the above. SMTP, IMAP and POP3 sit behind the `smtp`, `imap` and `pop3` features, on by default; the provider senders behind `providers`, off by default |
 
-The other crates in `crates/` (`mailo-pop3`, `mailo-aws`, `mailo-providers`, `mailo-template` and the rest) are
+The other crates in `crates/` (`mailo-aws`, `mailo-template` and the rest) are
 placeholders for the next phases and are not published. Each one's doc comment gives its scope.
 
 Outside dependencies: `aws-lc-rs` for RSA, Ed25519, SHA-256 and random

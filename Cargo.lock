@@ -125,6 +125,8 @@ dependencies = [
  "mailo-dkim",
  "mailo-imap",
  "mailo-mime",
+ "mailo-pop3",
+ "mailo-providers",
  "mailo-smtp",
  "mailo-time",
 ]
@@ -161,6 +163,16 @@ name = "mailo-html"
 version = "0.1.0"
 
 [[package]]
+name = "mailo-http"
+version = "0.1.0"
+dependencies = [
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-smtp",
+ "mailo-time",
+]
+
+[[package]]
 name = "mailo-imap"
 version = "0.1.0"
 dependencies = [
@@ -188,10 +200,26 @@ version = "0.1.0"
 [[package]]
 name = "mailo-pop3"
 version = "0.1.0"
+dependencies = [
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-codec",
+ "mailo-smtp",
+]
 
 [[package]]
 name = "mailo-providers"
 version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-addr",
+ "mailo-codec",
+ "mailo-http",
+ "mailo-mime",
+ "mailo-smtp",
+]
 
 [[package]]
 name = "mailo-sasl"

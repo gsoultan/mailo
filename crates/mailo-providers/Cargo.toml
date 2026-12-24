@@ -1,14 +1,26 @@
 [package]
 name = "mailo-providers"
-description = "SendGrid, Mailgun, Postmark senders on the kinetio-http client; HTTPError with retry classification and Retry-After"
+description = "SendGrid, Mailgun and Postmark senders on a zero-allocation HTTP/1.1 keep-alive client for kinetio, with retry classification and Retry-After"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
+aws-lc-rs.workspace = true
+kinetio.workspace = true
+mailo-addr.workspace = true
+mailo-codec.workspace = true
+mailo-http.workspace = true
+mailo-mime.workspace = true
+mailo-smtp.workspace = true
+
+[dev-dependencies]
+kinetio-http-tls.workspace = true
 
 [lints]
 workspace = true

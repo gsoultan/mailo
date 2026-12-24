@@ -26,6 +26,9 @@ mailo-mime = { path = "crates/mailo-mime", version = "0.1.0" }
 mailo-dkim = { path = "crates/mailo-dkim", version = "0.1.0" }
 mailo-smtp = { path = "crates/mailo-smtp", version = "0.1.0" }
 mailo-imap = { path = "crates/mailo-imap", version = "0.1.0" }
+mailo-pop3 = { path = "crates/mailo-pop3", version = "0.1.0" }
+mailo-http = { path = "crates/mailo-http", version = "0.1.0" }
+mailo-providers = { path = "crates/mailo-providers", version = "0.1.0" }
 # The runtime. Pinned to the branch that adds async DNS, BufStream and the
 # local sync primitives until it is merged and released.
 kinetio = { version = "0.3", default-features = false }
