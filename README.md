@@ -22,9 +22,10 @@ kinetio and kinetio-http.
 | `mailo-aws` | AWS SigV4 signing and the AWS default credential chain (environment, profiles, `credential_process`, assume-role, web identity, ECS/EKS, EC2 IMDSv2) without the AWS SDK |
 | `mailo-bounce` | Bounce (RFC 3464 DSN) and complaint (RFC 5965 ARF) reports read from raw messages, with gsmail's hard/soft rule |
 | `mailo-webhook` | SES (via SNS), SendGrid, Mailgun and Postmark webhook events, and each provider's signature check, with no allocation once warm |
+| `mailo-template` | Handlebars that renders exactly as panmail's raymond does, checked case by case against raymond's own output |
 | `mailo` | Re-exports all of the above |
 
-The other crates in `crates/` (`mailo-template` and the rest) are
+The other crates in `crates/` are
 placeholders for the next phases. Each one's doc comment gives its scope.
 
 The only outside dependency is `aws-lc-rs`, for RSA, Ed25519, SHA-256 and

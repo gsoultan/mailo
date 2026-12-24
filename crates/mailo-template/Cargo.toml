@@ -1,6 +1,6 @@
 [package]
 name = "mailo-template"
-description = "Template engine"
+description = "Handlebars templates that render as panmail's raymond does"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
