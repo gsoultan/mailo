@@ -381,3 +381,100 @@ fn bad_input_is_refused_before_sending() {
     assert!(mailgun::Sender::with_options("a/b", "k", "http://a", opts()).is_err());
     assert!(postmark::Sender::with_options("k", "ftp://a", opts()).is_err());
 }
+
+fn ses_sender(url: &str) -> mailo_providers::ses::Sender {
+    let creds = mailo_aws::Provider::fixed(mailo_aws::Credentials {
+        access_key_id: "ASIATEST".into(),
+        secret_access_key: "secret".into(),
+        session_token: Some("session".into()),
+        expires: None,
+    });
+    mailo_providers::ses::Sender::with_options("eu-west-1", creds, Some(url), opts()).unwrap()
+}
+
+fn b64(s: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    mailo_codec::base64_decode(s.as_bytes(), &mut out).unwrap();
+    out
+}
+
+#[test]
+fn ses_simple_raw_and_ping_are_signed() {
+    let (url, rx) = server(false, |_| reply("200 OK", "{\"MessageId\":\"m\"}"));
+    run(async {
+        let mut s = ses_sender(&url);
+        // Text only: the simple form.
+        let e = Email { html: b"", reply_to: "", ..email(&["Ann <ann@example.com>"], &[], &[]) };
+        s.send(&e, &["audit@example.com"]).await.unwrap();
+        // Text and HTML: raw MIME.
+        s.send(&email(&["ann@example.com"], &[("X-A", "1")], &[]), &["hidden@example.com"]).await.unwrap();
+        s.ping().await.unwrap();
+    });
+    let a = rx.recv().unwrap();
+    assert_eq!(a.line, "POST /v2/email/outbound-emails HTTP/1.1");
+    let auth = a.header("authorization").unwrap();
+    assert!(auth.starts_with("AWS4-HMAC-SHA256 Credential=ASIATEST/"), "{auth}");
+    assert!(
+        auth.contains("/eu-west-1/ses/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-security-token, ")
+    );
+    assert_eq!(a.header("x-amz-security-token"), Some("session"));
+    assert_eq!(
+        String::from_utf8(a.body).unwrap(),
+        concat!(
+            r#"{"FromEmailAddress":"\"Shop, Inc.\" <shop@example.com>","#,
+            r#""Destination":{"ToAddresses":["Ann <ann@example.com>"],"BccAddresses":["audit@example.com"]},"#,
+            r#""Content":{"Simple":{"Subject":{"Data":"Your \"order\""},"Body":{"Text":{"Data":"Hi\nthere"}}}}}"#
+        )
+    );
+    let b = String::from_utf8(rx.recv().unwrap().body).unwrap();
+    assert!(b.starts_with(r#"{"FromEmailAddress":"\"Shop, Inc.\" <shop@example.com>","Destination":{"ToAddresses":["ann@example.com"],"BccAddresses":["hidden@example.com"]},"Content":{"Raw":{"Data":""#), "{b}");
+    let data = b.split("\"Data\":\"").nth(1).unwrap().split('"').next().unwrap();
+    let msg = String::from_utf8(b64(data)).unwrap();
+    assert!(msg.contains("\r\nX-A: 1\r\n") && msg.contains("Reply-To: help@example.com\r\n"), "{msg}");
+    assert!(!msg.contains("hidden@example.com"), "Bcc must not be in the message");
+    let p = rx.recv().unwrap();
+    assert_eq!(p.line, "GET /v2/email/account HTTP/1.1");
+    assert!(p.header("authorization").unwrap().contains("SignedHeaders=host;x-amz-date;x-amz-security-token, "));
+}
+
+#[test]
+fn ses_dkim_forces_raw_and_signs() {
+    let (url, rx) = server(false, |_| reply("200 OK", "{}"));
+    run(async {
+        let mut s = ses_sender(&url);
+        let doc = aws_lc_rs::signature::Ed25519KeyPair::generate_pkcs8(&aws_lc_rs::rand::SystemRandom::new()).unwrap();
+        let key = mailo_dkim::PrivateKey::from_pkcs8_der(doc.as_ref()).unwrap();
+        s.set_dkim(Some(mailo_dkim::Signer::new(key, mailo_dkim::Options::new("example.com", "s1"))));
+        let e = Email { html: b"", ..email(&["ann@example.com"], &[], &[]) };
+        s.send(&e, &[]).await.unwrap();
+    });
+    let b = String::from_utf8(rx.recv().unwrap().body).unwrap();
+    let data = b.split("\"Raw\":{\"Data\":\"").nth(1).unwrap().split('"').next().unwrap();
+    let msg = String::from_utf8(b64(data)).unwrap();
+    assert!(msg.starts_with("DKIM-Signature: v=1; a=ed25519-sha256;"), "{msg}");
+}
+
+#[test]
+fn ses_errors_are_classified() {
+    let mut n = 0;
+    let (url, rx) = server(false, move |_| {
+        n += 1;
+        match n {
+            1 => reply("429 Too Many Requests", "{\"message\":\"Maximum sending rate exceeded.\"}"),
+            2 => reply("200 OK", "{}"),
+            _ => reply("400 Bad Request", "{\"message\":\"Email address is not verified.\"}"),
+        }
+    });
+    run(async {
+        let mut s = ses_sender(&url);
+        s.set_retry(fast_retry());
+        let e = email(&["a@example.com"], &[], &[]);
+        s.send(&e, &[]).await.unwrap();
+        match s.send(&e, &[]).await.unwrap_err() {
+            Error::Http { provider: "ses", status: 400, body, .. } => assert!(body.contains("not verified")),
+            e => panic!("{e:?}"),
+        }
+    });
+    assert_eq!(rx.try_iter().count(), 3);
+    assert!(mailo_providers::ses::Sender::with_keys("bad region!", "a", "b").is_err());
+}

@@ -1,6 +1,27 @@
-//! SigV4 signer (canonical request, HMAC key chain, payload hash), the full AWS default credential chain on kinetio-http, no Tokio: static, env vars, ~/.aws/credentials + config profiles (INI), credential_process, assume-role (role_arn + source_profile, STS AssumeRole), web identity (AWS_WEB_IDENTITY_TOKEN_FILE, EKS IRSA), ECS/EKS Pod Identity container credentials, IAM Identity Center (SSO) token cache, EC2 IMDSv2; cached with refresh before expiry, SES v2 SendEmail (raw), GetAccount ping, S3 GetObject (virtual-host and path style)
+//! AWS for mailo, on kinetio: Signature Version 4 and the default
+//! credential chain, without the AWS SDK (which needs Tokio).
 //!
-//! Not built yet: this crate reserves its place in the workspace. See the
-//! porting plan for scope.
+//! * [`sigv4::Signer`]: signs a request (canonical request, string to
+//!   sign, cached HMAC key chain) and writes the `X-Amz-Date`,
+//!   `X-Amz-Security-Token` and `Authorization` header lines. Nothing is
+//!   allocated once it is warm.
+//! * [`Provider`]: the credential chain the AWS SDKs use (environment,
+//!   web identity, shared profiles with `credential_process` and
+//!   assume-role, ECS/EKS container credentials, EC2 IMDSv2), cached and
+//!   refreshed before expiry.
+//!
+//! The SES sender built on these is `mailo_providers::ses`.
 #![forbid(unsafe_code)]
-#![cfg_attr(not(test), no_std)]
+
+mod creds;
+pub mod sigv4;
+mod text;
+
+pub use creds::{Credentials, Env, Error, OsEnv, Provider, Timeouts};
+pub use sigv4::Signer;
+
+#[doc(hidden)]
+pub mod __text {
+    //! Readers exposed for the fuzz test.
+    pub use crate::text::{iso8601, json_str, xml_tag};
+}
