@@ -23,6 +23,8 @@ kinetio and kinetio-http.
 | `mailo-bounce` | Bounce (RFC 3464 DSN) and complaint (RFC 5965 ARF) reports read from raw messages, with gsmail's hard/soft rule |
 | `mailo-webhook` | SES (via SNS), SendGrid, Mailgun and Postmark webhook events, and each provider's signature check, with no allocation once warm |
 | `mailo-template` | Handlebars that renders exactly as panmail's raymond does, checked case by case against raymond's own output; panmail's `.Format`/`.In` date helpers on a port of Go's time formatting, parsing and zone database; Go's `text/template` and `html/template` (contextual autoescaping) checked against Go's output; `Renderer`, panmail's `Render` routing and cache |
+| `mailo-url` | URL parsing and printing exactly as Go 1.27's `net/url` does, checked against Go's output. `no_std` |
+| `mailo-html` | Outlook-compatible HTML as gsmail's `outlook` package builds it (the conversion panmail runs on every HTML body, plus the MSO builders) and gsmail's `IsHTML`, checked against gsmail's output. `no_std` |
 | `mailo` | Re-exports all of the above |
 
 The other crates in `crates/` are

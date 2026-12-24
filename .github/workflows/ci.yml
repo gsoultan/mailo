@@ -54,6 +54,9 @@ jobs:
       - run: cargo test --release -p mailo --test no_panic
         env:
           MAILO_FUZZ_ITERS: "1000000"
+      - run: cargo test --release -p mailo-html --test fuzz
+        env:
+          MAILO_FUZZ_ITERS: "1000000"
 
   interop:
     name: interop with Rust mail crates

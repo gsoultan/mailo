@@ -1,6 +1,6 @@
 [package]
 name = "mailo-url"
-description = "URL parse + validate"
+description = "URL parsing and printing as Go's net/url does it"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

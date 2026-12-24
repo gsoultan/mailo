@@ -167,6 +167,9 @@ dependencies = [
 [[package]]
 name = "mailo-html"
 version = "0.1.0"
+dependencies = [
+ "mailo-url",
+]
 
 [[package]]
 name = "mailo-http"
