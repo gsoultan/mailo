@@ -114,6 +114,23 @@ impl Time {
         layout::parse(layout, value)
     }
 
+    /// The calendar fields in this time's zone: year, month (1-12), day,
+    /// hour, minute, second, day of the year (1-366), weekday (0 = Sunday).
+    pub(crate) fn fields(&self) -> [i64; 8] {
+        let (_, offset) = self.zone();
+        let local = self.sec + i64::from(offset);
+        let days = local.div_euclid(86_400);
+        let secs = local.rem_euclid(86_400);
+        let (y, m, d) = cal::civil_from_days(days);
+        let yday = days - cal::days_from_civil(y, 1, 1) + 1;
+        [y, m, d, secs / 3600, secs / 60 % 60, secs % 60, yday, cal::weekday(days)]
+    }
+
+    /// Nanoseconds within the second.
+    pub(crate) fn nanosecond(&self) -> u32 {
+        self.nsec
+    }
+
     /// Go's `Time.String`.
     pub fn write_string(&self, out: &mut Vec<u8>) {
         layout::format(self, "2006-01-02 15:04:05.999999999 -0700 MST", out);
@@ -141,6 +158,52 @@ fn quote_for_error(v: &str) -> String {
     }
     let cut = v.get(..end).unwrap_or("");
     if end < v.len() { format!("{cut:?}...") } else { format!("{cut:?}") }
+}
+
+/// A value handed to `formatDate` or `inZone` from a Go template.
+pub(crate) enum TimeArg<'x> {
+    Nil,
+    Str(&'x str),
+    Num(f64),
+    /// Any other type, by its Go name.
+    Other(&'x str),
+}
+
+/// `asTime` over a template value.
+pub(crate) fn as_time_arg(value: TimeArg<'_>) -> Result<Time, Error> {
+    match value {
+        TimeArg::Nil => Err(Error::Render("there is no value here to format as a date".into())),
+        TimeArg::Str(s) => parse_timestamp(s).ok_or_else(|| {
+            Error::Render(format!(
+                "{} is not a date panmail can read; send it as RFC 3339, like 2026-12-01T09:30:00Z",
+                quote_for_error(s)
+            ))
+        }),
+        TimeArg::Num(n) => from_unix(n),
+        TimeArg::Other(t) => Err(Error::Render(format!("a {t} is not a date"))),
+    }
+}
+
+/// `formatDate` over a template value.
+pub(crate) fn format_date_arg(
+    value: TimeArg<'_>,
+    layout: &str,
+    zone: Option<&str>,
+    out: &mut Vec<u8>,
+) -> Result<(), Error> {
+    let mut when = as_time_arg(value)?;
+    if let Some(z) = zone.filter(|z| !z.is_empty()) {
+        when.loc = load_location(z)?;
+    }
+    when.format(layout, out);
+    Ok(())
+}
+
+/// `inZone` over a template value.
+pub(crate) fn in_zone_arg(value: TimeArg<'_>, zone: &str) -> Result<Time, Error> {
+    let mut when = as_time_arg(value)?;
+    when.loc = load_location(zone)?;
+    Ok(when)
 }
 
 /// panmail's `asTime`: the shapes a timestamp arrives in.
