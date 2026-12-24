@@ -64,11 +64,18 @@ connecting each time.
 | `mailo-smtp` | SMTP client (STARTTLS, AUTH, PIPELINING, BDAT, per-core pool) and SMTP server (submission or receiving: STARTTLS and implicit TLS, AUTH PLAIN/LOGIN, PIPELINING, CHUNKING, limits on everything) |
 | `mailo-imap` | IMAP client: STARTTLS or implicit TLS, LOGIN and AUTHENTICATE (PLAIN, XOAUTH2, OAUTHBEARER), SELECT, UID SEARCH/FETCH/STORE/COPY/MOVE/EXPUNGE, APPEND, LIST, IDLE |
 | `mailo-http` | Small HTTP/1.1 keep-alive client on kinetio, over TCP or TLS, with no allocation per request once warm |
-| `mailo-providers` | SendGrid, Mailgun and Postmark senders on a keep-alive HTTP/1.1 client (TLS via rustls), with gsmail's retry rules and `Retry-After` |
-| `mailo` | Re-exports all of the above. SMTP, IMAP and POP3 sit behind the `smtp`, `imap` and `pop3` features, on by default; the provider senders behind `providers`, off by default |
+| `mailo-providers` | SendGrid, Mailgun, Postmark and Amazon SES senders on a keep-alive HTTP/1.1 client (TLS via rustls), with gsmail's retry rules and `Retry-After` |
+| `mailo-aws` | AWS SigV4 signing and the AWS default credential chain (environment, profiles, `credential_process`, assume-role, web identity, ECS/EKS, EC2 IMDSv2) without the AWS SDK |
+| `mailo-bounce` | Bounce (RFC 3464 DSN) and complaint (RFC 5965 ARF) reports read from raw messages, with gsmail's hard/soft rule |
+| `mailo-webhook` | SES (via SNS), SendGrid, Mailgun and Postmark webhook events, and each provider's signature check, with no allocation once warm |
+| `mailo-template` | Handlebars that renders exactly as panmail's raymond does, checked case by case against raymond's own output; panmail's `.Format`/`.In` date helpers on a port of Go's time formatting, parsing and zone database; Go's `text/template` and `html/template` (contextual autoescaping) checked against Go's output; `Renderer`, panmail's `Render` routing and cache |
+| `mailo-url` | URL parsing and printing exactly as Go 1.27's `net/url` does, checked against Go's output. `no_std` |
+| `mailo-html` | Outlook-compatible HTML as gsmail's `outlook` package builds it (the conversion panmail runs on every HTML body, plus the MSO builders) and gsmail's `IsHTML`, checked against gsmail's output. `no_std` |
+| `mailo` | Re-exports the core crates and the clients. SMTP, IMAP and POP3 sit behind the `smtp`, `imap` and `pop3` features, on by default; the provider senders (SendGrid, Mailgun, Postmark, SES) behind `providers`, off by default |
 
-The other crates in `crates/` (`mailo-aws`, `mailo-template` and the rest) are
-placeholders for the next phases and are not published. Each one's doc comment gives its scope.
+`mailo-bounce`, `mailo-webhook`, `mailo-template`, `mailo-url` and `mailo-html` are built but not
+published yet. The other crates in `crates/` are placeholders for the next phases and are not
+published. Each one's doc comment gives its scope.
 
 Outside dependencies: `aws-lc-rs` for RSA, Ed25519, SHA-256 and random
 numbers, and, for SMTP and IMAP, the kinetio runtime and `kinetio-http-tls`

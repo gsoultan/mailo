@@ -29,7 +29,7 @@ smtp = ["dep:mailo-smtp"]
 imap = ["dep:mailo-imap"]
 ## POP3 client (`mailo::pop3`), on kinetio.
 pop3 = ["dep:mailo-pop3"]
-## SendGrid, Mailgun and Postmark senders (`mailo::providers`).
+## SendGrid, Mailgun, Postmark and Amazon SES senders (`mailo::providers`).
 providers = ["dep:mailo-providers"]
 
 [lints]

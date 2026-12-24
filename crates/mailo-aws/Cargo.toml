@@ -1,14 +1,21 @@
 [package]
 name = "mailo-aws"
-description = "SigV4 signer"
+description = "AWS Signature Version 4 and the AWS default credential chain (environment, shared profiles, credential_process, assume-role, web identity, ECS/EKS container credentials, EC2 IMDSv2) on kinetio"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
+aws-lc-rs.workspace = true
+kinetio.workspace = true
+mailo-codec.workspace = true
+mailo-http.workspace = true
+mailo-time.workspace = true
 
 [lints]
 workspace = true

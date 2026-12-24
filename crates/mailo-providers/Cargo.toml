@@ -14,10 +14,13 @@ categories.workspace = true
 aws-lc-rs.workspace = true
 kinetio.workspace = true
 mailo-addr.workspace = true
+mailo-aws.workspace = true
 mailo-codec.workspace = true
+mailo-dkim.workspace = true
 mailo-http.workspace = true
 mailo-mime.workspace = true
 mailo-smtp.workspace = true
+mailo-time.workspace = true
 
 [dev-dependencies]
 kinetio-http-tls.workspace = true
