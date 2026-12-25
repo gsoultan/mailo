@@ -1,7 +1,7 @@
 //! Vector base64 encoding: AVX2 and SSSE3 on x86-64, NEON on AArch64.
 //!
-//! This is the only module in mailo with `unsafe` code. It is kept small
-//! so it can be audited, and every path is checked against the scalar
+//! This module and `mime_lines` are the only ones in mailo with `unsafe`
+//! code. They are kept small so they can be audited, and every path is checked against the scalar
 //! encoder in the tests below (all lengths, all byte values, random data).
 //!
 //! # Safety argument
@@ -34,6 +34,18 @@ pub(crate) fn encode(src: &[u8], dst: &mut [u8]) -> usize {
     imp::encode(src, dst)
 }
 
+#[cfg(all(target_arch = "x86_64", mailo_avx512))]
+pub(crate) use imp::AVX512;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use imp::{AVX2, SHIFT, avx2_kernel, level, xmm_kernel};
+
+/// No run-time choice to make off x86-64.
+#[cfg(not(target_arch = "x86_64"))]
+#[inline]
+pub(crate) fn level() -> u8 {
+    0
+}
+
 #[cfg(target_arch = "x86_64")]
 mod imp {
     use core::arch::x86_64::*;
@@ -42,12 +54,27 @@ mod imp {
     const UNKNOWN: u8 = 0;
     const NONE: u8 = 1;
     const SSSE3: u8 = 2;
-    const AVX2: u8 = 3;
+    pub(crate) const AVX2: u8 = 3;
+    /// AVX-512 F, BW and VBMI, with BMI1, BMI2 and LZCNT. Used by
+    /// `mime_lines` and `scan`; in this module it means AVX2.
+    #[cfg(mailo_avx512)]
+    pub(crate) const AVX512: u8 = 4;
 
     static LEVEL: AtomicU8 = AtomicU8::new(UNKNOWN);
 
     #[cfg(feature = "std")]
     fn detect() -> u8 {
+        #[cfg(mailo_avx512)]
+        if std::is_x86_feature_detected!("avx512f")
+            && std::is_x86_feature_detected!("avx512bw")
+            && std::is_x86_feature_detected!("avx512vbmi")
+            && std::is_x86_feature_detected!("avx2")
+            && std::is_x86_feature_detected!("bmi1")
+            && std::is_x86_feature_detected!("bmi2")
+            && std::is_x86_feature_detected!("lzcnt")
+        {
+            return AVX512;
+        }
         if std::is_x86_feature_detected!("avx2") {
             AVX2
         } else if std::is_x86_feature_detected!("ssse3") {
@@ -59,6 +86,17 @@ mod imp {
 
     #[cfg(not(feature = "std"))]
     fn detect() -> u8 {
+        #[cfg(mailo_avx512)]
+        if cfg!(all(
+            target_feature = "avx512f",
+            target_feature = "avx512bw",
+            target_feature = "avx512vbmi",
+            target_feature = "bmi1",
+            target_feature = "bmi2",
+            target_feature = "lzcnt"
+        )) {
+            return AVX512;
+        }
         if cfg!(target_feature = "avx2") {
             AVX2
         } else if cfg!(target_feature = "ssse3") {
@@ -69,7 +107,7 @@ mod imp {
     }
 
     #[inline]
-    fn level() -> u8 {
+    pub(crate) fn level() -> u8 {
         match LEVEL.load(Ordering::Relaxed) {
             UNKNOWN => {
                 let l = detect();
@@ -127,12 +165,12 @@ mod imp {
 
     /// Offsets added to an index, by range: 0 for 'a'.., 1..=10 for '0'..,
     /// 11 for '+', 12 for '/', 13 for 'A'...
-    const SHIFT: [i8; 16] = [71, -4, -4, -4, -4, -4, -4, -4, -4, -4, -4, -19, -16, 65, 0, 0];
+    pub(crate) const SHIFT: [i8; 16] = [71, -4, -4, -4, -4, -4, -4, -4, -4, -4, -4, -19, -16, 65, 0, 0];
 
     /// The AVX2 kernel: 6-bit indices of `v` to ASCII, where `v` holds each
     /// lane's 12 input bytes at the positions `shuf` names.
     #[inline(always)]
-    unsafe fn avx2_kernel(v: __m256i, shuf: __m256i, lut: __m256i) -> __m256i {
+    pub(crate) unsafe fn avx2_kernel(v: __m256i, shuf: __m256i, lut: __m256i) -> __m256i {
         unsafe {
             let v = _mm256_shuffle_epi8(v, shuf);
             let t1 =
@@ -149,6 +187,27 @@ mod imp {
                 _mm256_shuffle_epi8,
                 _mm256_add_epi8,
                 _mm256_set1_epi8,
+                lut
+            )
+        }
+    }
+
+    /// [`avx2_kernel`] for one lane. Needs SSSE3.
+    #[inline(always)]
+    pub(crate) unsafe fn xmm_kernel(v: __m128i, shuf: __m128i, lut: __m128i) -> __m128i {
+        unsafe {
+            let v = _mm_shuffle_epi8(v, shuf);
+            let t1 = _mm_mulhi_epu16(_mm_and_si128(v, _mm_set1_epi32(0x0fc0_fc00)), _mm_set1_epi32(0x0400_0040));
+            let t3 = _mm_mullo_epi16(_mm_and_si128(v, _mm_set1_epi32(0x003f_03f0)), _mm_set1_epi32(0x0100_0010));
+            ascii!(
+                _mm_or_si128(t1, t3),
+                _mm_subs_epu8,
+                _mm_cmpgt_epi8,
+                _mm_and_si128,
+                _mm_or_si128,
+                _mm_shuffle_epi8,
+                _mm_add_epi8,
+                _mm_set1_epi8,
                 lut
             )
         }

@@ -89,7 +89,8 @@ numbers, and, for everything that uses the network, the kinetio runtime and `kin
 
 - Rust 2024 edition. The minimum supported Rust version is 1.85, and CI tests it.
 
-- No `unsafe` (`#![forbid(unsafe_code)]` in every crate).
+- `unsafe` only in three vector-code modules of `mailo-codec`. Every other
+  crate has `#![forbid(unsafe_code)]`.
 - No `unwrap`, `expect`, `panic!` or slice indexing outside tests. Clippy
   denies them.
 - Rendering and parsing allocate nothing once their buffers are warm. Tests
@@ -115,9 +116,13 @@ let raw = r.render(&Email {
 
 ## Benchmarks
 
-See [bench/RESULTS.md](bench/RESULTS.md). Against gsmail, mailo is 5x to
-19x faster, with zero allocations per message. It is also faster than
-lettre, mail-builder and mail-auth in every case measured.
+See [bench/RESULTS.md](bench/RESULTS.md). On a CPU with AVX-512
+VBMI, mailo renders small and medium messages 51x to 67x faster than gsmail,
+parses 46x to 49x faster and encodes large bodies 34x to 40x faster, with
+zero allocations per message. On CPUs with only AVX2, 1 KB messages, parsing
+and addresses are 36x to 48x faster, 4 KB messages 21x and large bodies 12x.
+RSA DKIM signing is 5x faster, limited by the signature itself. It is also
+faster than lettre, mail-builder and mail-auth in every case measured.
 
 ## Checks
 

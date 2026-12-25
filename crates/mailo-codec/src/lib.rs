@@ -5,8 +5,9 @@
 //! nothing allocates once it has grown to the largest message.
 //!
 //! Base64 encoding uses AVX2 or SSSE3 (x86-64, picked at run time with
-//! the default `std` feature) or NEON (AArch64). That code lives in one
-//! audited module, the only `unsafe` in mailo; everything else forbids it.
+//! the default `std` feature) or NEON (AArch64). MIME-wrapped output
+//! also has an AVX-512 VBMI path on Rust 1.89 and later. That code lives in
+//! three audited modules, the only `unsafe` in mailo; everything else forbids it.
 #![deny(unsafe_code)]
 #![cfg_attr(not(test), no_std)]
 
@@ -14,7 +15,14 @@ extern crate alloc;
 #[cfg(all(feature = "std", not(test)))]
 extern crate std;
 
+mod mime_lines;
+mod scan;
 mod simd;
+
+pub use scan::{
+    Classes, append_plain, append_plain_header, append_plain_headers, classify, find_lf_dashes, lf_and_colon_masks,
+    printable_str, scan_line,
+};
 
 use alloc::vec::Vec;
 
@@ -172,6 +180,12 @@ const MIME_BLOCK_LINES: usize = 16;
 /// characters, each ended by CRLF (the last one too). Empty input appends
 /// nothing.
 pub fn base64_encode_mime(src: &[u8], out: &mut Vec<u8>) {
+    out.reserve(base64_mime_len(src.len()));
+    let used = mime_lines::append_blocks(src, out);
+    let src = src.get(used..).unwrap_or(&[]);
+    if src.is_empty() || mime_last_block(src, out) {
+        return;
+    }
     let start = out.len();
     out.resize(start + base64_mime_len(src.len()), 0);
     let Some(mut dst) = out.get_mut(start..) else { return };
@@ -219,6 +233,35 @@ pub fn base64_encode_mime(src: &[u8], out: &mut Vec<u8>) {
     }
 }
 
+/// Append the last, partial block: encode it padded with zeros, then cut
+/// it to length and put in the padding and the final CRLF. Returns false,
+/// with `out` unchanged, if `src` is a block or longer (there is no vector
+/// unit), no block encoder is available, or the whole block would not fit:
+/// a buffer sized with [`base64_mime_len`] must not grow.
+#[inline]
+fn mime_last_block(src: &[u8], out: &mut Vec<u8>) -> bool {
+    if out.capacity() - out.len() < mime_lines::BLOCK_OUT {
+        return false;
+    }
+    let start = out.len();
+    let mut block = [0u8; mime_lines::BLOCK_IN];
+    let Some(head) = block.get_mut(..src.len()) else { return false };
+    head.copy_from_slice(src);
+    if mime_lines::append_blocks(&block, out) == 0 {
+        return false;
+    }
+    out.truncate(start + base64_mime_len(src.len()));
+    if let Some([p1, p0, cr, lf]) = out.last_chunk_mut::<4>() {
+        match src.len() % 3 {
+            1 => (*p1, *p0) = (b'=', b'='),
+            2 => *p0 = b'=',
+            _ => {}
+        }
+        (*cr, *lf) = (b'\r', b'\n');
+    }
+    true
+}
+
 const LO: u64 = 0x0101_0101_0101_0101;
 const HI: u64 = 0x8080_8080_8080_8080;
 
@@ -226,6 +269,16 @@ const HI: u64 = 0x8080_8080_8080_8080;
 #[inline(always)]
 const fn has_zero(x: u64) -> bool {
     (x.wrapping_sub(LO) & !x & HI) != 0
+}
+
+/// One bit per byte of `x` that equals `b`, in the low eight bits. Exact,
+/// unlike the borrow-based test, which only finds the first match.
+#[inline(always)]
+const fn byte_mask(x: u64, b: u8) -> u64 {
+    let y = x ^ (LO * b as u64);
+    // The high bit of each byte of `t` is set unless the byte is zero.
+    let t = ((y & !HI) + !HI) | y;
+    ((!t & HI) >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56
 }
 
 /// Whether some byte of `x` is below `n` (`n` <= 128) or above 0x7f.
@@ -253,6 +306,12 @@ pub fn plain_ascii(b: &[u8]) -> bool {
         }
     }
     chunks.remainder().iter().all(|&c| (0x20..0x7f).contains(&c) && c != b'=')
+}
+
+/// Whether every byte of `b` is visible ASCII (0x21..=0x7E).
+#[inline]
+pub fn visible_ascii(b: &[u8]) -> bool {
+    b.iter().fold(true, |ok, &c| ok & (c.wrapping_sub(0x21) < 0x5e))
 }
 
 /// Errors from the decoders.
@@ -311,10 +370,24 @@ fn dec(b: u8) -> u8 {
 /// are skipped, as MIME bodies need. Missing final padding is accepted.
 pub fn base64_decode(src: &[u8], out: &mut Vec<u8>) -> Result<(), DecodeError> {
     out.reserve(src.len() / 4 * 3 + 3);
+    let mut rest = src;
     let mut acc: u32 = 0;
     let mut n = 0u32;
     let mut pad = 0u32;
-    for &b in src {
+    while let Some((&b, tail)) = rest.split_first() {
+        // Whole groups of four characters, when at a group boundary.
+        if n == 0 && pad == 0 {
+            if let Some((quad, after)) = rest.split_first_chunk::<4>() {
+                let [a, b, c, d] = quad.map(dec);
+                if a | b | c | d < 64 {
+                    let v = (u32::from(a) << 18) | (u32::from(b) << 12) | (u32::from(c) << 6) | u32::from(d);
+                    out.extend_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8]);
+                    rest = after;
+                    continue;
+                }
+            }
+        }
+        rest = tail;
         let v = dec(b);
         if v < 64 {
             if pad > 0 {
@@ -350,7 +423,6 @@ pub fn base64_decode(src: &[u8], out: &mut Vec<u8>) -> Result<(), DecodeError> {
 }
 
 const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
-const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 
 #[inline(always)]
 fn nib(table: &[u8; 16], v: u8) -> u8 {
@@ -360,11 +432,30 @@ fn nib(table: &[u8; 16], v: u8) -> u8 {
     }
 }
 
+/// Lowercase hex digit of a value below 16, without a table so loops over
+/// it vectorise.
+#[inline(always)]
+fn hex_digit(v: u8) -> u8 {
+    v + b'0' + if v > 9 { b'a' - b'0' - 10 } else { 0 }
+}
+
 /// Append lowercase hex of `src` to `out`.
+#[inline]
 pub fn hex_encode(src: &[u8], out: &mut Vec<u8>) {
     out.reserve(src.len() * 2);
-    for &b in src {
-        out.extend_from_slice(&[nib(HEX_LOWER, b >> 4), nib(HEX_LOWER, b)]);
+    let mut chunks = src.chunks_exact(8);
+    for c in &mut chunks {
+        let mut hex = [0u8; 16];
+        for (d, &b) in hex.chunks_exact_mut(2).zip(c) {
+            if let [hi, lo] = d {
+                *hi = hex_digit(b >> 4);
+                *lo = hex_digit(b & 15);
+            }
+        }
+        out.extend_from_slice(&hex);
+    }
+    for &b in chunks.remainder() {
+        out.extend_from_slice(&[hex_digit(b >> 4), hex_digit(b & 15)]);
     }
 }
 
@@ -524,11 +615,21 @@ mod tests {
 
     #[test]
     fn mime_wrapping_round_trips() {
-        for n in 0..400usize {
+        for n in 0..1000usize {
             let data: Vec<u8> = (0..n).map(|i| (i * 7 + 3) as u8).collect();
             let mut m = Vec::new();
             base64_encode_mime(&data, &mut m);
             assert_eq!(m.len(), base64_mime_len(n));
+            // The same with room to spare, after other text, and without
+            // outgrowing an exact buffer.
+            let mut roomy = Vec::with_capacity(4096);
+            roomy.extend_from_slice(b"head");
+            base64_encode_mime(&data, &mut roomy);
+            assert_eq!(roomy.strip_prefix(b"head"), Some(&m[..]));
+            let mut exact = Vec::with_capacity(base64_mime_len(n));
+            let cap = exact.capacity();
+            base64_encode_mime(&data, &mut exact);
+            assert_eq!((exact.capacity(), &exact), (cap, &m));
             for line in m.split(|&b| b == b'\n') {
                 assert!(line.len() <= MIME_LINE + 1);
             }
@@ -625,5 +726,10 @@ mod tests {
         let mut v = Vec::new();
         hex_encode(&[0, 0xab, 0xff], &mut v);
         assert_eq!(v, b"00abff");
+        let all: Vec<u8> = (0..=255).collect();
+        v.clear();
+        hex_encode(&all, &mut v);
+        let want: String = all.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(v, want.as_bytes());
     }
 }

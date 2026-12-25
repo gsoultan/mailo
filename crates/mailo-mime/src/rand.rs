@@ -30,9 +30,8 @@ impl Pool {
             }
             self.pos = 0;
         }
-        let src = self.buf.get(self.pos..).unwrap_or_default();
-        for (d, s) in out.iter_mut().zip(src) {
-            *d = *s;
+        if let Some(src) = self.buf.get(self.pos..self.pos + out.len()) {
+            out.copy_from_slice(src);
         }
         self.pos += out.len();
     }
