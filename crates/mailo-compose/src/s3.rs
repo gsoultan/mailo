@@ -63,7 +63,7 @@ impl S3 {
         self
     }
 
-    /// Take the limits, retries and TLS settings from `loader`.
+    /// Take the limits, retries, TLS settings and functions from `loader`.
     #[must_use]
     pub fn limits(mut self, loader: Loader) -> Self {
         self.loader = loader;
@@ -155,6 +155,6 @@ impl S3 {
         let r = http
             .request(&Request { method: "GET", path: &[&path], query: &[], headers: &[&headers], body: &[] })
             .await?;
-        template(&r)
+        template(&r, &self.loader.functions)
     }
 }

@@ -29,7 +29,7 @@ mod s3;
 
 use std::fmt;
 
-use mailo_template::{Data, Error, GoTemplate, Scratch};
+use mailo_template::{Data, Error, Functions, GoTemplate, Scratch};
 
 #[cfg(feature = "url")]
 pub use load::{LoadError, Loader};
@@ -54,18 +54,38 @@ impl Template {
     /// text. Use [`html`](Self::html) or [`text`](Self::text) if you know
     /// which it is.
     pub fn parse(src: &str) -> Result<Template, Error> {
-        if mailo_html::is_html(src.as_bytes()) { Template::html(src) } else { Template::text(src) }
+        Template::parse_with(src, &Functions::new())
+    }
+
+    /// [`parse`](Self::parse), with functions of your own.
+    pub fn parse_with(src: &str, functions: &Functions) -> Result<Template, Error> {
+        if mailo_html::is_html(src.as_bytes()) {
+            Template::html_with(src, functions)
+        } else {
+            Template::text_with(src, functions)
+        }
     }
 
     /// Parse a plain-text template.
     pub fn text(src: &str) -> Result<Template, Error> {
-        Ok(Template { go: GoTemplate::parse_text(src)?, html: false })
+        Template::text_with(src, &Functions::new())
+    }
+
+    /// [`text`](Self::text), with functions of your own.
+    pub fn text_with(src: &str, functions: &Functions) -> Result<Template, Error> {
+        Ok(Template { go: GoTemplate::parse_text_with(src, functions)?, html: false })
     }
 
     /// Parse an HTML template. Data is escaped by where it ends up: in
     /// text, an attribute, a URL, a script or a style.
     pub fn html(src: &str) -> Result<Template, Error> {
-        Ok(Template { go: GoTemplate::parse_html(src)?, html: true })
+        Template::html_with(src, &Functions::new())
+    }
+
+    /// [`html`](Self::html), with functions of your own. What they return
+    /// is escaped like any other value.
+    pub fn html_with(src: &str, functions: &Functions) -> Result<Template, Error> {
+        Ok(Template { go: GoTemplate::parse_html_with(src, functions)?, html: true })
     }
 
     /// Whether it makes an HTML body.
@@ -148,6 +168,23 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn functions() -> Result<(), Error> {
+        let mut f = Functions::new();
+        f.add("shout", |args| match args.first().map(AsRef::as_ref) {
+            Some(Data::Str(s)) => Ok(Data::Str(format!("<{}>", s.to_uppercase()))),
+            _ => Err("shout needs text".to_owned()),
+        });
+        let data = Data::from_json(r#"{"X": "a&b", "N": 1}"#)?;
+        let mut b = Body::new();
+        b.render(&Template::parse_with("{{shout .X}}", &f)?, &data)?;
+        b.render(&Template::parse_with("<p>{{shout .X}}</p>", &f)?, &data)?;
+        assert_eq!((b.text(), b.html()), (&b"<A&B>"[..], &b"<p>&lt;A&amp;B&gt;</p>"[..]));
+        assert!(matches!(b.render(&Template::parse_with("{{shout .N}}", &f)?, &data), Err(Error::Render(_))));
+        assert!(matches!(Template::parse("{{shout .X}}"), Err(Error::Parse(_))));
+        Ok(())
+    }
 
     #[test]
     fn bodies() -> Result<(), Error> {

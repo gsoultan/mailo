@@ -8,7 +8,7 @@ use std::time::Duration;
 use mailo_aws::{Credentials, Provider, Signer, sigv4};
 use mailo_compose::{Body, LoadError, Loader, S3};
 use mailo_send::{RetryConfig, Retryable};
-use mailo_template::Data;
+use mailo_template::{Data, Functions};
 use mailo_test::*;
 
 fn loader() -> Loader {
@@ -35,6 +35,7 @@ fn templates_from_a_url() {
             "/binary" => Reply::new(200).body(vec![0xff, 0xfe]),
             "/broken" => Reply::new(200).body("{{.Name"),
             "/silent" => Reply::silent(),
+            "/function" => Reply::new(200).body("{{hi}}"),
             "/empty" => Reply::new(204),
             _ => Reply::new(404),
         })
@@ -47,6 +48,12 @@ fn templates_from_a_url() {
         body.render(&get("/moved").await.unwrap(), &data).unwrap();
         assert_eq!((body.html(), body.text()), (&b"<p>Hi A&amp;B</p>"[..], &b"Hi A&B"[..]));
         get("/busy").await.unwrap();
+        assert!(matches!(get("/function").await, Err(LoadError::Template(_))));
+        let mut functions = Functions::new();
+        functions.add("hi", |_| Ok(Data::Str("hello".to_owned())));
+        let own = l.clone().functions(functions).url(&format!("{}/function", f.url())).await.unwrap();
+        body.render(&own, &data).unwrap();
+        assert_eq!(body.text(), b"hello");
         get("/most").await.unwrap();
         l.url(&format!("{}/plain/", f.url().replace("http", "HTTP"))).await.unwrap();
 

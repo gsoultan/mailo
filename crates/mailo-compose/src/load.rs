@@ -8,6 +8,7 @@ use kinetio::time::timeout;
 use kinetio_http_tls::ClientConfig;
 use mailo_http::{Endpoint, HttpClient, Options, Request};
 use mailo_send::{RetryConfig, Retryable, retry};
+use mailo_template::Functions;
 
 use crate::Template;
 
@@ -117,6 +118,7 @@ pub struct Loader {
     pub(crate) timeout: Duration,
     pub(crate) retry: RetryConfig,
     pub(crate) tls: Option<ClientConfig>,
+    pub(crate) functions: Functions,
 }
 
 impl Default for Loader {
@@ -135,6 +137,7 @@ impl Loader {
             timeout: Duration::from_secs(10),
             retry: RetryConfig::default(),
             tls: None,
+            functions: Functions::new(),
         }
     }
 
@@ -181,6 +184,14 @@ impl Loader {
         self
     }
 
+    /// Functions of your own for the templates to call. Whoever writes a
+    /// template can call them with any arguments.
+    #[must_use]
+    pub fn functions(mut self, functions: Functions) -> Self {
+        self.functions = functions;
+        self
+    }
+
     pub(crate) fn options(&self) -> Options {
         Options {
             timeout: self.timeout,
@@ -216,7 +227,7 @@ impl Loader {
             let req = Request { method: "GET", path: &path, query: query.as_bytes(), headers: &[], body: &[] };
             let r = http.request(&req).await?;
             if !matches!(r.status, 301 | 302 | 303 | 307 | 308) {
-                return template(&r);
+                return template(&r, &self.functions);
             }
             url = follow(origin, http.location())?;
         }
@@ -225,13 +236,13 @@ impl Loader {
 }
 
 /// The template in a response.
-pub(crate) fn template(r: &mailo_http::Reply<'_>) -> Result<Template, LoadError> {
+pub(crate) fn template(r: &mailo_http::Reply<'_>, functions: &Functions) -> Result<Template, LoadError> {
     match r.status {
         200 if r.truncated => Err(LoadError::TooLarge),
         200 => {
             let src = std::str::from_utf8(r.body).map_err(|_| LoadError::NotText)?;
             // As an editor on Windows may have saved it.
-            Template::parse(src.strip_prefix('\u{feff}').unwrap_or(src)).map_err(LoadError::Template)
+            Template::parse_with(src.strip_prefix('\u{feff}').unwrap_or(src), functions).map_err(LoadError::Template)
         }
         status => Err(LoadError::Status { status, retry_after: r.retry_after }),
     }
