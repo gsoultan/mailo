@@ -63,17 +63,76 @@ fn step_limit_stops_runaway_loops() {
     assert!(start.elapsed() < Duration::from_secs(60));
 }
 
+/// A small stack. Frames are several times as large without optimisation.
+const STACK: usize = if cfg!(debug_assertions) { 512 * 1024 } else { 128 * 1024 };
+
+/// Values nested as deeply as they come, and more, on half the stack that
+/// threads have by default.
+#[test]
+fn deep_data_does_not_overflow_the_stack() {
+    fn all(data: &Data) -> Vec<bool> {
+        let mut scratch = Scratch::new();
+        let mut worked =
+            vec![Handlebars::parse("{{a}}").unwrap().render(data, true, &mut Vec::new(), &mut scratch).is_ok()];
+        for tpl in [
+            "{{.a}}",
+            "{{printf \"%q %#v %T\" .a .a .a}}",
+            "{{js .a}}",
+            "<script>x = {{.a}}</script>",
+            "<a href='{{.a}}'>",
+            "<p title={{.a}}>",
+        ] {
+            for t in [GoTemplate::parse_text(tpl).unwrap(), GoTemplate::parse_html(tpl).unwrap()] {
+                worked.push(t.execute(data, &mut Vec::new(), &mut scratch).is_ok());
+            }
+        }
+        worked
+    }
+    for list in [true, false] {
+        let (open, close) = if list { ("[", "]") } else { ("{\"a\":", "}") };
+        let json = move |depth: usize| format!("{{\"a\":{}1{}}}", open.repeat(depth), close.repeat(depth));
+        let mut deep = Data::Num(1.0);
+        for _ in 0..5_000 {
+            deep = if list { Data::Array(vec![deep]) } else { Data::Object(vec![("a".into(), deep)]) };
+        }
+        let mut deep = Data::Object(vec![("a".into(), deep)]);
+        let worked = std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(move || {
+                assert!(all(&Data::from_json(&json(500)).unwrap()).iter().all(|worked| *worked));
+                assert!(Data::from_json(&json(100_000)).is_err());
+                let worked = all(&deep);
+                // Dropping it in one go would recurse as well.
+                while let Data::Array(mut inner) = deep_inner(&mut deep) {
+                    deep = inner.pop().unwrap_or(Data::Null);
+                }
+                worked
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(worked.iter().all(|worked| !worked), "{worked:?}");
+    }
+}
+
+/// The values in `data`, taken out of it.
+fn deep_inner(data: &mut Data) -> Data {
+    match core::mem::replace(data, Data::Null) {
+        Data::Object(members) => Data::Array(members.into_iter().map(|(_, value)| value).collect()),
+        other => other,
+    }
+}
+
 #[test]
 fn deepest_template_renders() {
     // 32 nested blocks with a subexpression at the bottom: the most the
     // parser accepts must render, within a small stack.
     let tpl = "{{#with a}}".repeat(30) + "{{#if (lookup this \"a\")}}x{{/if}}" + &"{{/with}}".repeat(30);
     let data = "{\"a\":".repeat(32) + "1" + &"}".repeat(32);
-    let out =
-        std::thread::Builder::new().stack_size(256 * 1024).spawn(move || render(&tpl, &data)).unwrap().join().unwrap();
+    let out = std::thread::Builder::new().stack_size(STACK).spawn(move || render(&tpl, &data)).unwrap().join().unwrap();
     assert_eq!(out.unwrap(), "x");
     let reentry = std::thread::Builder::new()
-        .stack_size(256 * 1024)
+        .stack_size(STACK)
         .spawn(|| render("{{#with a}}{{if true}}{{/with}}", r#"{"a":{"b":1}}"#))
         .unwrap()
         .join()
@@ -133,6 +192,9 @@ fn go_deep_template_calls_are_an_error() {
         "{{end}}".repeat(99)
     );
     for e in go_errors(&rec) {
+        assert!(e.contains("takes too long or prints too much"), "{e}");
+    }
+    for e in go_errors("{{define \"r\"}}{{if 1}}{{template \"r\" .}}{{end}}{{end}}{{template \"r\" .}}") {
         assert!(e.contains("exceeded maximum template depth"), "{e}");
     }
     let mut chain = String::new();
@@ -145,9 +207,19 @@ fn go_deep_template_calls_are_an_error() {
         );
     }
     chain += "{{define \"t300\"}}end{{end}}{{template \"t0\" .}}";
-    let errs = go_errors(&chain);
-    assert!(errs.first().is_some_and(|e| e.contains("exceeded maximum template depth")), "{errs:?}");
-    assert!(errs.get(1).is_some_and(|e| e.contains("too complex to escape")), "{errs:?}");
+    assert_eq!(go_errors(&chain), ["", ""]);
+    // Each of these is a template of its own for every context, and two
+    // contexts become four in the next.
+    let mut wide = String::new();
+    for i in 0..60 {
+        wide += &format!(
+            "{{{{define \"t{i}\"}}}}{{{{template \"t{0}\"}}}}`${{ {{{{template \"t{0}\"}}}}{{{{end}}}}",
+            i + 1
+        );
+    }
+    wide += "{{define \"t60\"}}{{end}}<script>{{template \"t0\"}}";
+    let errs = go_errors(&wide);
+    assert!(errs.iter().all(|e| !e.is_empty()), "{errs:?}");
 }
 
 #[test]

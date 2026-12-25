@@ -1,6 +1,6 @@
 [package]
 name = "mailo-url"
-description = "URL parsing and printing as Go's net/url does it"
+description = "A small URL parser and printer that agrees with Go's net/url"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

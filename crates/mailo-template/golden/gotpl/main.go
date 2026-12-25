@@ -1,5 +1,5 @@
-// Command gotpl writes the golden corpus for mailo-template's port of Go's
-// text/template and html/template: each case parsed and executed by Go
+// Command gotpl writes the golden corpus for mailo-template's Go-style
+// template engine: each case parsed and executed by Go
 // itself with panmail's functions registered, as panmail's renderer does.
 package main
 

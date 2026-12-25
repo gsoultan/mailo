@@ -1,4 +1,4 @@
-//! The Go template port against Go: tests/data/gotpl.jsonl holds what Go's
+//! The Go-style template engine against Go: tests/data/gotpl.jsonl holds what Go's
 //! text/template and html/template make of each case (golden/gotpl).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing, missing_docs)]
 

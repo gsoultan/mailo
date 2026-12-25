@@ -1,6 +1,6 @@
 [package]
 name = "mailo-template"
-description = "Handlebars templates that render as panmail's raymond does"
+description = "Handlebars and Go-style templates that render as panmail's do, with contextual HTML escaping"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,12 +10,11 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 # The Go programs that write the golden test data, and the benchmarks that read them.
-exclude = ["golden/", "examples/"]
+exclude = ["golden/", "examples/", "data/build.sh"]
 
 [features]
 default = ["tzdata"]
-# Build in the IANA zone database (Go's zoneinfo.zip, 400 KB), as panmail
-# builds in time/tzdata, for hosts without zone files. Without it, zones
+# Build in the IANA zone database (data/zones.bin, 215 KB), for hosts without zone files. Without it, zones
 # are read only from ZONEINFO and the system's zoneinfo directories.
 tzdata = []
 

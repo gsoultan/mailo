@@ -5,7 +5,7 @@
 use crate::{Data, Error};
 
 /// Nesting allowed in JSON input.
-const MAX_DEPTH: usize = 512;
+pub(crate) const MAX_DEPTH: usize = 512;
 
 pub(crate) fn parse(text: &str) -> Result<Data, Error> {
     let mut p = Parser { s: text.as_bytes(), i: 0, depth: 0 };

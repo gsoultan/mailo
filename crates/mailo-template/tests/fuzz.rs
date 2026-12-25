@@ -101,7 +101,7 @@ fn mutate(rng: &mut Rng, src: &str) -> String {
 #[test]
 fn never_panics() {
     let iters: usize = std::env::var("MAILO_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000);
-    let corpus = include_str!("data/raymond.jsonl");
+    let corpus = include_str!("data/handlebars.jsonl");
     let mut lines = corpus.lines();
     let Data::Array(datas) = Data::from_json(lines.next().unwrap()).unwrap() else { panic!() };
     let seeds: Vec<(String, usize)> = lines
