@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::io;
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
 use kinetio::net::{Mx, Txt};
@@ -48,9 +49,9 @@ impl Dns for &Zone {
         // Long records arrive in pieces.
         Ok(found.iter().map(|t| Txt::from_strings(&t.1.as_bytes().chunks(200).collect::<Vec<_>>()).unwrap()).collect())
     }
-    async fn has_address(&self, _: &str) -> io::Result<bool> {
+    async fn addresses(&self, _: &str) -> io::Result<Vec<IpAddr>> {
         self.wait().await?;
-        Ok(self.address)
+        Ok(self.address.then_some(Ipv4Addr::LOCALHOST.into()).into_iter().collect())
     }
 }
 
@@ -183,4 +184,72 @@ fn record_checks_survive_garbage() {
         let s: String = s.into_iter().collect();
         let _ = (check_spf(&s), check_dmarc(&s), check_dkim(&s), dkim_key(&s));
     }
+}
+
+#[test]
+fn addresses_have_the_right_form() {
+    use mailo_health::is_valid_address;
+    // Each of these gives the same answer in gsmail.
+    for ok in ["a@b.co", "A.b_c%d+e-f@Mail-1.Example.COM", "1@1.info", ".a.@example.com"] {
+        assert!(is_valid_address(ok), "{ok}");
+    }
+    for bad in [
+        "",
+        "@",
+        "a@",
+        "@b.co",
+        "a@b",
+        "a@b.c",
+        "a@b.c1",
+        "a b@c.de",
+        "a@b@c.de",
+        "a@b.co\r\nRCPT TO:<x@y.zz>",
+        "a@b.co\n",
+        "<a@b.co>",
+        "a@[127.0.0.1]",
+        "\u{e9}@b.co",
+        "a@b\u{e9}.co",
+    ] {
+        assert!(!is_valid_address(bad), "{bad:?}");
+    }
+    // gsmail takes the first three, which cannot exist, and not the last.
+    let long = format!("{}@example.com", "a".repeat(65));
+    for bad in ["a@.co", "a@b..co", &long] {
+        assert!(!is_valid_address(bad), "{bad}");
+    }
+    assert!(is_valid_address("a@xn--e1afmkfd.xn--p1ai"));
+    assert!(!is_valid_address(&format!("a@{}.com", "b.".repeat(130))));
+}
+
+#[test]
+fn the_domain_is_asked_only_when_wanted() {
+    use mailo_health::{AddressError, DISPOSABLE_DOMAINS, Validator, is_disposable};
+    assert!(DISPOSABLE_DOMAINS.is_sorted());
+    assert!(
+        is_disposable("a@Yopmail.com") && is_disposable("a@x.mailinator.com") && !is_disposable("a@notmailinator.com")
+    );
+    kinetio::block_on(async {
+        let mut z = Zone { mx: vec![("good.com", 10, "mx.good.com"), ("null.com", 0, "")], ..Zone::default() };
+        z.mx.push(("self.com", 0, "self.com"));
+        let v = Validator::new();
+        v.validate("a@nowhere.com").await.unwrap();
+        assert!(matches!(v.check("nonsense"), Err(AddressError::Malformed)));
+        assert!(matches!(v.check("a@moakt.com"), Err(AddressError::Disposable)));
+        v.clone().allow_disposable().check("a@moakt.com").unwrap();
+        let own = v.disposable_domains(["Spam.example"]);
+        own.check("a@moakt.com").unwrap();
+        assert!(own.check("a@x.SPAM.example").is_err());
+
+        let v = own.check_domain(&z);
+        v.validate("a@good.com").await.unwrap();
+        for d in ["null.com", "nowhere.com", "self.com"] {
+            assert!(matches!(v.validate(&format!("a@{d}")).await, Err(AddressError::NoMail)), "{d}");
+        }
+        z.address = true;
+        let v = Validator::new().check_domain(&z);
+        v.validate("a@self.com").await.unwrap();
+        z.down = true;
+        let e = Validator::new().check_domain(&z).validate("a@good.com").await.unwrap_err();
+        assert!(e.is_transient() && matches!(e, AddressError::Lookup(_)));
+    });
 }

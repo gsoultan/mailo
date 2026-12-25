@@ -6,11 +6,13 @@
 //! largest message seen.
 
 #![forbid(unsafe_code)]
+mod identity;
 mod parse;
 mod rand;
 mod render;
 
+pub use identity::Identity;
 pub use parse::{
     ContentType, Extracted, ExtractedAttachment, Header, Headers, MAX_DEPTH, Message, ParseError, Parts, parse,
 };
-pub use render::{Attachment, Email, RenderError, Renderer};
+pub use render::{Attachment, Email, RenderError, Renderer, sanitize_header};

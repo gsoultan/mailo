@@ -191,6 +191,8 @@ pub struct AuthMechanisms {
     pub login: bool,
     /// `XOAUTH2` (Google, Microsoft).
     pub xoauth2: bool,
+    /// `OAUTHBEARER` (RFC 7628).
+    pub oauth_bearer: bool,
 }
 
 /// What a server offered in its EHLO reply.
@@ -241,6 +243,7 @@ impl Extensions {
                             "PLAIN" => e.auth.plain = true,
                             "LOGIN" => e.auth.login = true,
                             "XOAUTH2" => e.auth.xoauth2 = true,
+                            "OAUTHBEARER" => e.auth.oauth_bearer = true,
                             _ => {}
                         }
                     }
@@ -388,6 +391,27 @@ pub fn auth_xoauth2(out: &mut Vec<u8>, user: &str, token: &str, scratch: &mut Ve
     wipe(scratch);
 }
 
+/// `AUTH OAUTHBEARER <base64(n,a=..,^Aauth=Bearer ..^A^A)>` (RFC 7628).
+pub fn auth_oauth_bearer(out: &mut Vec<u8>, user: &str, token: &str, scratch: &mut Vec<u8>) {
+    scratch.clear();
+    scratch.extend_from_slice(b"n,a=");
+    for b in user.bytes() {
+        // RFC 5801 §4: these two would end the name.
+        match b {
+            b',' => scratch.extend_from_slice(b"=2C"),
+            b'=' => scratch.extend_from_slice(b"=3D"),
+            b => scratch.push(b),
+        }
+    }
+    scratch.extend_from_slice(b",\x01auth=Bearer ");
+    scratch.extend_from_slice(token.as_bytes());
+    scratch.extend_from_slice(b"\x01\x01");
+    out.extend_from_slice(b"AUTH OAUTHBEARER ");
+    mailo_codec::base64_encode(scratch, out);
+    out.extend_from_slice(b"\r\n");
+    wipe(scratch);
+}
+
 /// One base64 line (for AUTH LOGIN's answers).
 pub fn base64_line(out: &mut Vec<u8>, data: &[u8]) {
     mailo_codec::base64_encode(data, out);
@@ -525,7 +549,7 @@ mod tests {
         let e = Extensions::parse(&r.reply());
         assert!(e.pipelining && e.eight_bit_mime && e.starttls && e.smtputf8 && !e.chunking);
         assert_eq!(e.size, Some(35_882_577));
-        assert_eq!(e.auth, AuthMechanisms { plain: true, login: true, xoauth2: true });
+        assert_eq!(e.auth, AuthMechanisms { plain: true, login: true, xoauth2: true, oauth_bearer: false });
     }
 
     #[test]

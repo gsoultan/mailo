@@ -150,6 +150,9 @@ macro_rules! impl_sender {
     ($($t:ty),*) => {$(
         impl mailo_send::Sender for $t {
             async fn send(&mut self, m: &mailo_send::Outgoing<'_>) -> Result<mailo_send::Receipt, mailo_send::Error> {
+                if !m.envelope.is_default() {
+                    return Err(mailo_send::Error::EnvelopeUnsupported);
+                }
                 <$t>::send(self, &m.email, m.bcc).await.map_err(mailo_send::Error::transport)?;
                 Ok(mailo_send::Receipt::default())
             }
@@ -217,7 +220,7 @@ impl Core {
         let body: &[u8] = if method == "GET" { &[] } else { &self.body };
         let http = &mut self.http;
         retry(&self.retry, async || {
-            let r = http.request(&http::Request { method, path, headers, body }).await?;
+            let r = http.request(&http::Request { method, path, query: &[], headers, body }).await?;
             if ok(r.status) { Ok(()) } else { Err(Error::http(provider, &r)) }
         })
         .await
@@ -294,6 +297,9 @@ fn custom_headers(
 fn check(e: &Email<'_>) -> Result<(), Error> {
     if e.subject.bytes().any(|c| c == b'\r' || c == b'\n') {
         return Err(Error::Invalid("line break in the subject"));
+    }
+    if e.from.bytes().chain(e.reply_to.bytes()).any(|c| c == b'\r' || c == b'\n') {
+        return Err(Error::Invalid("line break in an address"));
     }
     mailo_addr::parse(e.from).map_err(|_| Error::Invalid("invalid From address"))?;
     if !e.reply_to.is_empty() {

@@ -36,10 +36,13 @@ mailo-bounce = { path = "crates/mailo-bounce", version = "0.1.1" }
 mailo-webhook = { path = "crates/mailo-webhook", version = "0.1.1" }
 mailo-template = { path = "crates/mailo-template", version = "0.1.1" }
 mailo-send = { path = "crates/mailo-send", version = "0.1.1" }
+mailo-compose = { path = "crates/mailo-compose", version = "0.1.1" }
+mailo-receive = { path = "crates/mailo-receive", version = "0.1.1" }
 mailo-health = { path = "crates/mailo-health", version = "0.1.1" }
 mailo-observe = { path = "crates/mailo-observe", version = "0.1.1" }
-# The runtime. 0.3.1 is the first with the TXT lookups mailo-health needs.
-kinetio = { version = "0.3.1", default-features = false }
+# The runtime. 0.3.3 closes every socket when `block_on` ends; earlier
+# versions could leave some open.
+kinetio = { version = "0.3.3", default-features = false }
 # Sans-I/O rustls wrapper (rustls + aws-lc-rs: the one allowed crypto stack).
 kinetio-http-tls = "0.1"
 

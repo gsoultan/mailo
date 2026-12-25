@@ -5,19 +5,22 @@
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
+use std::future::Future;
 use std::ops::{Deref, DerefMut};
+use std::pin::Pin;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use kinetio::JoinSet;
 use kinetio::sync::{Semaphore, SemaphorePermit};
 use kinetio::time::timeout;
 
-use crate::client::{Client, Config, Error};
+use crate::client::{Client, Config, Credentials, Error};
 
 /// Pool limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PoolConfig {
-    /// Most connections open at once (in use plus idle).
+    /// Most connections in use at once; `usize::MAX` for no limit.
     pub max_open: usize,
     /// Most idle connections kept.
     pub max_idle: usize,
@@ -28,7 +31,8 @@ pub struct PoolConfig {
     pub max_lifetime: Duration,
     /// Send NOOP before reusing a connection idle at least this long.
     pub ping_after: Duration,
-    /// How long [`Pool::get`] waits for a free slot.
+    /// How long [`Pool::get`] waits for a connection when `max_open` are
+    /// in use. Zero fails at once, with [`Error::PoolFull`].
     pub wait_timeout: Duration,
     /// Messages sent on one connection before it is replaced (many
     /// providers cap this, for example at 100).
@@ -60,10 +64,43 @@ pub struct PoolStats {
     pub reused: u64,
     /// Idle connections that failed their NOOP check.
     pub failed_pings: u64,
+    /// Times [`Pool::get`] had to wait for a connection to come back. When
+    /// this grows, `max_open` is too low for the load.
+    pub waits: u64,
+    /// Time spent in those waits.
+    pub waited: Duration,
     /// Connections idle now.
     pub idle: usize,
     /// Connections in use now.
     pub in_use: usize,
+}
+
+impl PoolStats {
+    /// Connections open now, idle or in use.
+    pub fn open(&self) -> usize {
+        self.idle + self.in_use
+    }
+}
+
+/// What [`CredentialSource::credentials`] returns.
+pub type CredentialFuture<'a> = Pin<Box<dyn Future<Output = Result<Credentials, Error>> + 'a>>;
+
+/// Gives a [`Pool`] credentials for each connection it opens, for logins
+/// that expire, such as OAuth tokens. `mailo_send::OAuth` is one that
+/// caches them.
+pub trait CredentialSource {
+    /// Credentials for a new connection. The pool gives this
+    /// [`Timeouts::connect`](crate::Timeouts::connect) to finish. Use
+    /// [`Error::Credentials`] when there are none.
+    fn credentials(&self) -> CredentialFuture<'_>;
+
+    /// The server refused `credentials` for good. Return true if
+    /// [`credentials`](Self::credentials) will now give different ones; the
+    /// pool then tries once more.
+    fn refused(&self, credentials: &Credentials) -> bool {
+        let _ = credentials;
+        false
+    }
 }
 
 struct Idle {
@@ -75,6 +112,7 @@ struct Idle {
 
 struct Inner {
     cfg: Config,
+    source: Option<Box<dyn CredentialSource>>,
     limits: PoolConfig,
     slots: Semaphore,
     idle: RefCell<Vec<Idle>>,
@@ -82,6 +120,24 @@ struct Inner {
 }
 
 impl Inner {
+    async fn connect(&self) -> Result<Client, Error> {
+        let Some(source) = &self.source else { return Client::connect(&self.cfg).await };
+        let limit = self.cfg.timeouts.connect;
+        let mut again = true;
+        loop {
+            let cred =
+                timeout(limit, source.credentials()).await.map_err(|_| Error::Timeout("fetching credentials"))??;
+            match Client::connect_as(&self.cfg, Some(&cred)).await {
+                Err(Error::Rejected { step: "AUTH", code, .. })
+                    if again && (500..600).contains(&code) && source.refused(&cred) =>
+                {
+                    again = false;
+                }
+                r => return r,
+            }
+        }
+    }
+
     fn bump(&self, f: impl FnOnce(&mut PoolStats)) {
         let mut s = self.stats.get();
         f(&mut s);
@@ -105,13 +161,24 @@ impl fmt::Debug for Pool {
 impl Pool {
     /// A pool for `cfg`. Opens nothing until the first [`get`](Pool::get).
     pub fn new(cfg: Config, limits: PoolConfig) -> Pool {
+        Pool::build(cfg, limits, None)
+    }
+
+    /// A pool that logs in with credentials from `source` instead of those
+    /// in `cfg`, asking for them each time it opens a connection.
+    pub fn with_credentials(cfg: Config, limits: PoolConfig, source: impl CredentialSource + 'static) -> Pool {
+        Pool::build(cfg, limits, Some(Box::new(source)))
+    }
+
+    fn build(cfg: Config, limits: PoolConfig, source: Option<Box<dyn CredentialSource>>) -> Pool {
         let limits = PoolConfig { max_open: limits.max_open.max(1), ..limits };
         Pool {
             inner: Rc::new(Inner {
                 cfg,
+                source,
                 limits,
                 slots: Semaphore::new(limits.max_open),
-                idle: RefCell::new(Vec::with_capacity(limits.max_idle)),
+                idle: RefCell::new(Vec::with_capacity(limits.max_idle.min(64))),
                 stats: Cell::new(PoolStats::default()),
             }),
         }
@@ -128,14 +195,22 @@ impl Pool {
 
     /// A connection: an idle one if a healthy one exists, a new one
     /// otherwise. Waits up to `wait_timeout` when `max_open` are in use.
+    /// Whoever waits longest is served first.
     pub async fn get(&self) -> Result<Pooled, Error> {
         let inner = &self.inner;
         let permit = match inner.slots.try_acquire() {
             Some(p) => p,
-            None => timeout(inner.limits.wait_timeout, inner.slots.acquire())
-                .await
-                .map_err(|_| Error::Timeout("waiting for a pooled connection"))?
-                .map_err(|_| Error::Protocol("pool is closed"))?,
+            None if inner.slots.is_closed() => return Err(Error::PoolClosed),
+            None if inner.limits.wait_timeout.is_zero() => return Err(Error::PoolFull),
+            None => {
+                let begun = Instant::now();
+                let r = timeout(inner.limits.wait_timeout, inner.slots.acquire()).await;
+                inner.bump(|s| {
+                    s.waits += 1;
+                    s.waited += begun.elapsed();
+                });
+                r.map_err(|_| Error::PoolFull)?.map_err(|_| Error::PoolClosed)?
+            }
         };
         let now = Instant::now();
         loop {
@@ -159,19 +234,31 @@ impl Pool {
             inner.bump(|s| s.reused += 1);
             return Ok(Pooled { pool: inner.clone(), conn: idle, _permit: permit });
         }
-        let client = Client::connect(&inner.cfg).await?;
+        let client = inner.connect().await?;
         inner.bump(|s| s.opened += 1);
+        let now = Instant::now();
         Ok(Pooled { pool: inner.clone(), conn: Idle { client, born: now, since: now, sent: 0 }, _permit: permit })
     }
 
-    /// Send QUIT on every idle connection and close them. Connections in
-    /// use close when returned.
+    /// Close the pool for good: idle connections now, those in use when
+    /// they come back. Every waiting and later [`get`](Self::get) fails
+    /// with [`Error::PoolClosed`].
+    pub async fn close(&self) {
+        self.inner.slots.close();
+        self.close_idle().await;
+    }
+
+    /// Send QUIT on every idle connection and close them. The pool stays
+    /// open, and connections in use are not affected.
     pub async fn close_idle(&self) {
         let idle = std::mem::take(&mut *self.inner.idle.borrow_mut());
         self.inner.bump(|s| s.closed += idle.len() as u64);
+        // All at once, so one dead server connection does not hold up the rest.
+        let mut quits = JoinSet::new();
         for i in idle {
-            i.client.quit().await;
+            quits.spawn(i.client.quit());
         }
+        quits.join_all().await;
     }
 }
 
@@ -230,6 +317,7 @@ impl Drop for Pooled {
         let p = &self.pool;
         let now = Instant::now();
         let keep = !idle.client.is_broken()
+            && !p.slots.is_closed()
             && idle.sent < p.limits.max_messages
             && now.duration_since(idle.born) < p.limits.max_lifetime
             && p.idle.borrow().len() < p.limits.max_idle;

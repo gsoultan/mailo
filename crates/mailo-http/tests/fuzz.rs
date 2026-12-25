@@ -83,7 +83,7 @@ fn client_survives_broken_responses() {
             // A fresh client each time, so each response gets its own
             // connection.
             let mut c = HttpClient::new(ep.clone(), opts.clone());
-            let req = Request { method: "POST", path: &[b"/x"], headers: &[], body: b"{}" };
+            let req = Request { method: "POST", path: &[b"/x"], query: b"q=1", headers: &[], body: b"{}" };
             let t = std::time::Instant::now();
             let _ = c.request(&req).await;
             assert!(t.elapsed() < Duration::from_secs(2));

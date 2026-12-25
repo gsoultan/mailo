@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use kinetio_http_tls::rustls;
 use kinetio_http_tls::{ClientConfig, ServerConfig};
-use mailo_smtp::{Client, Config, Credentials, Envelope, Error, Pool, PoolConfig, Security};
+use mailo_smtp::{
+    Client, Config, CredentialFuture, CredentialSource, Credentials, Envelope, Error, Pool, PoolConfig, Security,
+};
 
 const CERT: &str = include_str!("fixtures/cert.pem");
 const KEY: &str = include_str!("fixtures/key.pem");
@@ -428,6 +430,178 @@ fn ring_stream_path() {
     rt.block_on(async {
         let mut c = Client::connect(&config(port, Security::None)).await.unwrap();
         c.noop().await.unwrap();
+    });
+    h.join().unwrap();
+}
+
+/// Log in once, then answer NOOPs until the client goes.
+fn login(s: &mut Session, offer: &str, dialogue: &[(&str, &str)]) {
+    s.send("220 test\r\n");
+    s.expect("EHLO");
+    s.send(&format!("250-test\r\n250 AUTH {offer}\r\n"));
+    for (want, reply) in dialogue {
+        assert_eq!(s.line(), *want);
+        s.send(reply);
+    }
+}
+
+#[test]
+fn oauth_bearer() {
+    // "n,a=u=2C@x,\x01auth=Bearer tok\x01\x01", the comma escaped.
+    const LINE: &str = "AUTH OAUTHBEARER bixhPXU9MkNAeCwBYXV0aD1CZWFyZXIgdG9rAQE=";
+    let user = || "u,@x".to_owned();
+    let bearer = || Credentials::OAuthBearer { user: user(), token: "tok".into() };
+    let oauth2 = || Credentials::OAuth2 { user: user(), token: "tok".into() };
+    for (offer, cred) in [("XOAUTH2 OAUTHBEARER", bearer()), ("PLAIN OAUTHBEARER", oauth2())] {
+        let (port, h) = server(move |mut s| login(&mut s, offer, &[(LINE, "235 ok\r\n")]));
+        run(async {
+            let mut cfg = config(port, Security::None);
+            cfg.allow_plaintext_auth = true;
+            Client::connect_as(&cfg, Some(&cred)).await.unwrap();
+        });
+        h.join().unwrap();
+    }
+    // The error challenge is acknowledged, and the final reply reported.
+    let (port, h) = server(|mut s| {
+        login(&mut s, "OAUTHBEARER", &[(LINE, "334 eyJzdGF0dXMiOiI0MDEifQ==\r\n"), ("AQ==", "535 5.7.8 expired\r\n")]);
+    });
+    run(async {
+        let mut cfg = config(port, Security::None);
+        cfg.allow_plaintext_auth = true;
+        let e = Client::connect_as(&cfg, Some(&bearer())).await.unwrap_err();
+        assert!(matches!(&e, Error::Rejected { code: 535, .. }), "{e:?}");
+    });
+    h.join().unwrap();
+    // Not offered, or a token that would add fields of its own.
+    for (offer, token) in [("XOAUTH2", "tok"), ("OAUTHBEARER", "tok\u{1}host=evil")] {
+        let (port, h) = server(move |mut s| login(&mut s, offer, &[]));
+        run(async {
+            let mut cfg = config(port, Security::None);
+            cfg.allow_plaintext_auth = true;
+            let cred = Credentials::OAuthBearer { user: user(), token: token.into() };
+            let e = Client::connect_as(&cfg, Some(&cred)).await.unwrap_err();
+            assert!(matches!(e, Error::Unsupported(_)), "{e:?}");
+            assert!(!format!("{cred:?}").contains("tok"));
+        });
+        h.join().unwrap();
+    }
+}
+
+/// Gives tokens "t1", "t2", …, moving on only when one is refused.
+struct Rotating(std::cell::Cell<u32>);
+impl CredentialSource for Rotating {
+    fn credentials(&self) -> CredentialFuture<'_> {
+        Box::pin(async {
+            match self.0.get() {
+                9 => Err(Error::Credentials { transient: true, source: "login service is down".into() }),
+                n => Ok(Credentials::Password { user: "u".into(), pass: format!("t{n}") }),
+            }
+        })
+    }
+    fn refused(&self, _: &Credentials) -> bool {
+        self.0.set(self.0.get() + 1);
+        true
+    }
+}
+
+#[test]
+fn pool_asks_for_credentials_per_connection() {
+    const T: [&str; 3] = ["AUTH PLAIN AHUAdDE=", "AUTH PLAIN AHUAdDI=", "AUTH PLAIN AHUAdDM="];
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let h = thread::spawn(move || {
+        // Refused once: tried again with the next. Then twice: given up.
+        for (line, reply) in [(T[0], "535 no\r\n"), (T[1], "235 ok\r\n"), (T[1], "535 no\r\n"), (T[2], "535 no\r\n")] {
+            let mut s = Session::new(l.accept().unwrap().0);
+            login(&mut s, "PLAIN", &[(line, reply)]);
+        }
+    });
+    run(async {
+        let mut cfg = config(port, Security::None);
+        cfg.allow_plaintext_auth = true;
+        let limits = PoolConfig { max_idle: 0, ..PoolConfig::default() };
+        let pool = Pool::with_credentials(cfg.clone(), limits, Rotating(1.into()));
+        drop(pool.get().await.unwrap());
+        let e = pool.get().await.unwrap_err();
+        assert!(matches!(e, Error::Rejected { code: 535, .. }), "{e:?}");
+        let pool = Pool::with_credentials(cfg, limits, Rotating(9.into()));
+        let e = pool.get().await.unwrap_err();
+        assert!(e.is_transient() && e.to_string().contains("login service is down"), "{e:?}");
+    });
+    h.join().unwrap();
+}
+
+#[test]
+fn pool_limits_and_close() {
+    let (port, h) = server(|mut s| {
+        s.send("220 test\r\n");
+        s.expect("EHLO");
+        s.send("250 test\r\n");
+        s.expect("QUIT");
+        s.send("221 bye\r\n");
+    });
+    run(async {
+        let cfg = config(port, Security::None);
+        let at_once =
+            PoolConfig { max_open: 1, max_idle: usize::MAX, wait_timeout: Duration::ZERO, ..Default::default() };
+        let pool = Pool::new(cfg.clone(), at_once);
+        let c = pool.get().await.unwrap();
+        let e = pool.get().await.unwrap_err();
+        assert!(matches!(e, Error::PoolFull) && e.is_transient());
+        assert_eq!((pool.stats().open(), pool.stats().waits), (1, 0));
+        let (r, ()) = kinetio::join!(pool.close(), async { drop(c) });
+        let () = r;
+        let e = pool.get().await.unwrap_err();
+        assert!(matches!(e, Error::PoolClosed) && !e.is_transient());
+        assert_eq!((pool.stats().open(), pool.stats().closed), (0, 1));
+        kinetio::time::sleep(Duration::from_millis(50)).await; // for QUIT
+    });
+    h.join().unwrap();
+
+    let (port, h) = server(|mut s| {
+        s.send("220 test\r\n");
+        s.expect("EHLO");
+        s.send("250 test\r\n");
+        s.line();
+    });
+    run(async {
+        let limits = PoolConfig { max_open: 1, wait_timeout: Duration::from_millis(20), ..Default::default() };
+        let pool = Pool::new(config(port, Security::None), limits);
+        let c = pool.get().await.unwrap();
+        assert!(matches!(pool.get().await, Err(Error::PoolFull)));
+        let s = pool.stats();
+        assert!(s.waits == 1 && s.waited >= Duration::from_millis(19), "{s:?}");
+        // Closing wakes whoever waits.
+        let (r, ()) = kinetio::join!(pool.get(), pool.close());
+        assert!(matches!(r, Err(Error::PoolClosed)));
+        drop(c);
+        kinetio::time::sleep(Duration::from_millis(20)).await;
+    });
+    h.join().unwrap();
+}
+
+#[test]
+fn recipient_check() {
+    let (port, h) = server(|mut s| {
+        s.send("220 test\r\n");
+        s.expect("EHLO");
+        s.send("250 test\r\n");
+        for (to, reply) in [("a", "250 ok\r\n"), ("b", "550 5.1.1 no such user\r\n")] {
+            assert_eq!(s.line(), "MAIL FROM:<>");
+            s.send("250 ok\r\n");
+            assert_eq!(s.line(), format!("RCPT TO:<{to}@example.com>"));
+            s.send(reply);
+            assert_eq!(s.line(), "RSET");
+            s.send("250 ok\r\n");
+        }
+    });
+    run(async {
+        let mut c = Client::connect(&config(port, Security::None)).await.unwrap();
+        c.check_recipient("", "a@example.com").await.unwrap();
+        let e = c.check_recipient("", "b@example.com").await.unwrap_err();
+        assert!(matches!(e, Error::Rejected { step: "RCPT TO", code: 550, .. }), "{e:?}");
+        assert!(matches!(c.check_recipient("", "x>\r\nDATA").await, Err(Error::Address(_))));
+        assert!(!c.is_broken());
     });
     h.join().unwrap();
 }

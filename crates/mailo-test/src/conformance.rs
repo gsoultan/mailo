@@ -217,6 +217,7 @@ const BASIC: Outgoing<'static> = Outgoing {
         date: None,
     },
     bcc: &[],
+    envelope: mailo_send::Envelope { from: None, to: &[] },
 };
 
 const ILLEGAL_HEADER: &[(&str, &str)] = &[("X-Bad\r\nBcc", "attacker@evil.test")];
@@ -378,6 +379,13 @@ where
     c.permanent(s.send(&m).await);
     c.that(api.connections() == 0, "a connection was opened");
 
+    c.name = "refuses a separate envelope";
+    let (api, mut s) = start!(vec![h.success.clone()], RETRIES);
+    let mut m = BASIC;
+    m.envelope.to = &["other@example.com"];
+    c.permanent(s.send(&m).await);
+    c.that(api.requests().is_empty(), "a request was made");
+
     c.name = "gives up on a permanent status, with the API's explanation";
     for status in [400, 401, 403, 404, 422] {
         let detail = "recipient address is on the suppression list";
@@ -492,6 +500,25 @@ pub async fn smtp<S: Sender>(new_sender: impl Fn(&str, u16, RetryConfig) -> S) {
     m.email.to = &[];
     c.permanent(s.send(&m).await);
     c.that(server.connections() == 0, "a connection was opened");
+
+    c.name = "delivers to the envelope when there is one";
+    let (server, mut s) = start!(Fault::None, RETRIES);
+    let mut m = BASIC;
+    m.bcc = &["hidden@example.com"];
+    m.envelope = mailo_send::Envelope { from: Some("bounce+1@example.com"), to: &["Only <only@example.com>"] };
+    if let Err(e) = s.send(&m).await {
+        c.that(false, format!("the send failed: {e}"));
+    }
+    m.envelope = mailo_send::Envelope { from: Some(""), to: &[] };
+    if let Err(e) = s.send(&m).await {
+        c.that(false, format!("the send with a null return path failed: {e}"));
+    }
+    let got: Vec<_> = server.deliveries().into_iter().map(|d| (d.from, d.to)).collect();
+    let want = [("bounce+1@example.com", vec!["only@example.com"]), ("", vec!["a@example.com", "hidden@example.com"])];
+    c.that(
+        got.len() == 2 && got.iter().zip(&want).all(|(g, w)| g.0 == w.0 && g.1 == w.1),
+        format!("the envelopes were {got:?}"),
+    );
 
     for (name, fault, retries, want) in [
         ("gives up on a permanent reply", Fault::Permanent, RETRIES, 1),

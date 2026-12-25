@@ -1,0 +1,34 @@
+[package]
+name = "mailo-compose"
+description = "Message bodies from templates: HTML or text told apart by itself, Outlook fixes, and templates loaded from a URL or from Amazon S3 with limits on time and size and a guard against private addresses."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+mailo-html.workspace = true
+mailo-template.workspace = true
+kinetio = { workspace = true, optional = true }
+kinetio-http-tls = { workspace = true, optional = true }
+mailo-aws = { workspace = true, optional = true }
+mailo-http = { workspace = true, optional = true }
+mailo-send = { workspace = true, optional = true }
+mailo-time = { workspace = true, optional = true }
+
+[features]
+default = []
+## `Loader::url`: templates over HTTPS.
+url = ["dep:kinetio", "dep:kinetio-http-tls", "dep:mailo-http", "dep:mailo-send"]
+## `S3`: templates from Amazon S3 and stores that speak its protocol.
+s3 = ["url", "dep:mailo-aws", "dep:mailo-time"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

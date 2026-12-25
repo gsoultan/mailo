@@ -62,7 +62,9 @@ pub enum RenderError {
     /// contains CR, LF or another control character.
     HeaderInjection,
     /// A custom header tried to set a field the renderer owns
-    /// (`From`, `To`, `Content-Type`, ...).
+    /// (`From`, `To`, `Content-Type`, ...), or a trace field that only a
+    /// server may add (`Received`, `DKIM-Signature`,
+    /// `Authentication-Results`, ...).
     ReservedHeader,
     /// An attachment's content type is not `type/subtype`.
     InvalidContentType,
@@ -107,7 +109,8 @@ impl core::fmt::Debug for Renderer {
 /// Header fields the renderer looks at by name.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Known {
-    /// Written by the renderer; a custom one is refused.
+    /// Refused: the renderer writes it, or it says how a message travelled
+    /// and a new one would claim a history it does not have.
     Reserved,
     Date,
     MessageId,
@@ -125,13 +128,36 @@ fn known(n: &str) -> Known {
         4 if is("date") => return Known::Date,
         4 => is("from"),
         7 => is("subject"),
-        8 => is("reply-to"),
+        8 => is("reply-to") || is("received") || is("arc-seal"),
         10 if is("message-id") => return Known::MessageId,
-        12 => is("mime-version") || is("content-type"),
+        10 => is("x-received"),
+        11 => is("return-path"),
+        12 => is("mime-version") || is("content-type") || is("delivered-to"),
+        14 => is("dkim-signature"),
+        19 => is("domainkey-signature"),
+        21 => is("arc-message-signature"),
+        22 => is("authentication-results"),
+        26 => is("arc-authentication-results"),
         25 => is("content-transfer-encoding"),
         _ => false,
     };
     if reserved { Known::Reserved } else { Known::Other }
+}
+
+/// `value` without the characters that must not appear in a header field:
+/// line breaks and other control characters. The renderer refuses a
+/// message that has any; use this on untrusted text to send it anyway.
+///
+/// ```
+/// let subject = mailo_mime::sanitize_header("Hi\r\nBcc: x@evil.test");
+/// assert_eq!(subject, "HiBcc: x@evil.test");
+/// ```
+pub fn sanitize_header(value: &str) -> std::borrow::Cow<'_, str> {
+    if has_ctl(value.as_bytes()) {
+        value.chars().filter(|&c| c == '\t' || !c.is_ascii_control()).collect::<String>().into()
+    } else {
+        value.into()
+    }
 }
 
 #[inline]
@@ -215,21 +241,15 @@ fn custom_header(out: &mut Vec<u8>, name: &str, value: &str) -> Result<(), Rende
     Ok(())
 }
 
-/// Append `name="value"` or, for non-ASCII values, `name*=utf-8''%XX`
-/// (RFC 2231).
+/// Append `name="value"` and, for non-ASCII values, `name*=utf-8''%XX`
+/// (RFC 2231) before it. The quoted form then has `_` for each character
+/// that does not fit: old versions of Outlook read only that one, and
+/// would call the file `ATT00001.dat` without it. Some parsers read only
+/// the first, so the exact name goes there.
 fn write_param(out: &mut Vec<u8>, name: &str, value: &str) {
-    out.extend_from_slice(b"; ");
-    out.extend_from_slice(name.as_bytes());
-    if value.bytes().all(|c| (0x20..0x7f).contains(&c)) {
-        out.extend_from_slice(b"=\"");
-        for &c in value.as_bytes() {
-            if c == b'"' || c == b'\\' {
-                out.push(b'\\');
-            }
-            out.push(c);
-        }
-        out.push(b'"');
-    } else {
+    if value.bytes().any(|c| !(0x20..0x7f).contains(&c)) {
+        out.extend_from_slice(b"; ");
+        out.extend_from_slice(name.as_bytes());
         out.extend_from_slice(b"*=utf-8''");
         for &c in value.as_bytes() {
             if c.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&c) {
@@ -242,6 +262,17 @@ fn write_param(out: &mut Vec<u8>, name: &str, value: &str) {
             }
         }
     }
+    out.extend_from_slice(b"; ");
+    out.extend_from_slice(name.as_bytes());
+    out.extend_from_slice(b"=\"");
+    for c in value.chars() {
+        match c {
+            '"' | '\\' => out.extend_from_slice(&[b'\\', c as u8]),
+            ' '..='~' => out.push(c as u8),
+            _ => out.push(b'_'),
+        }
+    }
+    out.push(b'"');
 }
 
 const BOUNDARY_PREFIX: &[u8] = b"=_mailo_";
@@ -338,7 +369,10 @@ impl Renderer {
 
         // From
         out.extend_from_slice(b"From: ");
-        addr::write_list([e.from], 6, out, &mut self.scratch);
+        // What parses can still have a name that no header may hold.
+        if addr::write_list([e.from], 6, out, &mut self.scratch) == 0 {
+            return Err(RenderError::InvalidFrom(addr::AddrError::IllegalChar));
+        }
         out.extend_from_slice(b"\r\n");
         if !e.to.is_empty() {
             self.address_header(out, "To", e.to);
@@ -348,7 +382,9 @@ impl Renderer {
         }
         if !e.reply_to.is_empty() {
             out.extend_from_slice(b"Reply-To: ");
-            addr::write_list([e.reply_to], 10, out, &mut self.scratch);
+            if addr::write_list([e.reply_to], 10, out, &mut self.scratch) == 0 {
+                return Err(RenderError::InvalidReplyTo(addr::AddrError::IllegalChar));
+            }
             out.extend_from_slice(b"\r\n");
         }
         write_text_header(out, "Subject", e.subject);
@@ -373,7 +409,9 @@ impl Renderer {
             hex_encode(&raw, out);
             out.push(b'@');
             let d = from.domain();
-            out.extend_from_slice(if d.is_empty() { b"localhost" } else { d.as_bytes() });
+            // A domain literal or a name in UTF-8 has no place here.
+            let plain = !d.is_empty() && d.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'.');
+            out.extend_from_slice(if plain { d.as_bytes() } else { b"localhost" });
             out.extend_from_slice(b">\r\n");
         }
         let mut rest = e.headers;
@@ -539,7 +577,7 @@ mod tests {
     fn rfc2231_filename() {
         let mut o = Vec::new();
         write_param(&mut o, "filename", "r\u{e9}sum\u{e9} 1.pdf");
-        assert_eq!(o, b"; filename*=utf-8''r%C3%A9sum%C3%A9%201.pdf");
+        assert_eq!(o, b"; filename*=utf-8''r%C3%A9sum%C3%A9%201.pdf; filename=\"r_sum_ 1.pdf\"");
         o.clear();
         write_param(&mut o, "filename", "a \"b\".txt");
         assert_eq!(o, b"; filename=\"a \\\"b\\\".txt\"");

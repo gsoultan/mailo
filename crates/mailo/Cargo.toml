@@ -20,38 +20,53 @@ mailo-smtp = { workspace = true, optional = true }
 mailo-imap = { workspace = true, optional = true }
 mailo-pop3 = { workspace = true, optional = true }
 mailo-providers = { workspace = true, optional = true }
+mailo-receive = { workspace = true, optional = true }
 mailo-send = { workspace = true, optional = true }
 mailo-health = { workspace = true, optional = true }
 mailo-observe = { workspace = true, optional = true }
 mailo-bounce = { workspace = true, optional = true }
 mailo-webhook = { workspace = true, optional = true }
+mailo-compose = { workspace = true, optional = true }
 mailo-template = { workspace = true, optional = true }
+mailo-aws = { workspace = true, optional = true }
 mailo-html = { workspace = true, optional = true }
 mailo-url = { workspace = true, optional = true }
 
 [features]
-default = ["smtp", "imap", "pop3", "send"]
+default = ["smtp", "imap", "pop3", "send", "receive"]
 ## SMTP client and server (`mailo::smtp`), on kinetio.
 smtp = ["dep:mailo-smtp", "mailo-send?/smtp"]
 ## IMAP client (`mailo::imap`), on kinetio.
-imap = ["dep:mailo-imap", "mailo-send?/imap"]
+imap = ["dep:mailo-imap", "mailo-receive?/imap", "mailo-send?/imap"]
 ## POP3 client (`mailo::pop3`), on kinetio.
-pop3 = ["dep:mailo-pop3", "mailo-send?/pop3"]
+pop3 = ["dep:mailo-pop3", "mailo-receive?/pop3", "mailo-send?/pop3"]
 ## SendGrid, Mailgun, Postmark and Amazon SES senders (`mailo::providers`).
 providers = ["dep:mailo-providers"]
-## The `Sender` trait, retries, suppression list, one-click unsubscribe and
-## background worker (`mailo::send`).
+## The `Sender` trait, retries, failover, rate limiting, OAuth tokens,
+## suppression list, one-click unsubscribe and background worker
+## (`mailo::send`).
 send = ["dep:mailo-send"]
-## SPF, DKIM, DMARC and MX checks (`mailo::health`).
+## The `Receiver` trait, over IMAP and POP3 (`mailo::receive`).
+receive = ["dep:mailo-receive"]
+## SPF, DKIM, DMARC and MX checks, and address validation
+## (`mailo::health`).
 health = ["dep:mailo-health"]
+## Ask mail servers whether a mailbox exists (`mailo::health::Probe`).
+health-probe = ["health", "mailo-health/probe"]
 ## Tracing and metrics hooks (`mailo::observe`).
-observe = ["dep:mailo-observe", "send"]
+observe = ["dep:mailo-observe", "send", "receive"]
 ## Bounce and complaint reports read from raw messages (`mailo::bounce`).
 bounce = ["dep:mailo-bounce", "mailo-send?/bounce"]
 ## Provider webhook events and signature checks (`mailo::webhook`).
 webhook = ["dep:mailo-webhook", "mailo-send?/webhook"]
 ## Handlebars and Go templates (`mailo::template`).
 template = ["dep:mailo-template"]
+## Message bodies from templates (`mailo::compose`).
+compose = ["dep:mailo-compose", "html", "template"]
+## Load templates over HTTPS (`mailo::compose::Loader`).
+compose-url = ["compose", "mailo-compose/url"]
+## Load templates from Amazon S3 (`mailo::compose::S3`).
+compose-s3 = ["compose-url", "mailo-compose/s3", "dep:mailo-aws"]
 ## Outlook-compatible HTML (`mailo::html`).
 html = ["dep:mailo-html"]
 ## URL parsing as Go's `net/url` does it (`mailo::url`).

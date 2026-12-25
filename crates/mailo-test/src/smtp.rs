@@ -39,7 +39,7 @@ pub struct Delivery {
 #[derive(Default)]
 struct State {
     fault: Cell<Fault>,
-    refused: RefCell<Vec<String>>,
+    refused: RefCell<Vec<(String, Response)>>,
     login: Option<(String, String)>,
     rcpt_attempts: Cell<usize>,
     deliveries: RefCell<Vec<Delivery>>,
@@ -80,8 +80,8 @@ impl Session for Conversation {
             Fault::Transient => return Err(Response::TEMPORARY),
             Fault::Silent => std::future::pending().await,
         }
-        if self.state.refused.borrow().iter().any(|r| r.eq_ignore_ascii_case(to)) {
-            return Err(Response::NO_MAILBOX);
+        if let Some((_, r)) = self.state.refused.borrow().iter().find(|(a, _)| a.eq_ignore_ascii_case(to)) {
+            return Err(r.clone());
         }
         self.now.to.push(to.to_owned());
         Ok(())
@@ -153,7 +153,12 @@ impl FakeSmtp {
 
     /// Refuse `address` for good (550) while accepting others.
     pub fn refuse(&self, address: &str) {
-        self.state.refused.borrow_mut().push(address.to_owned());
+        self.refuse_with(address, Response::NO_MAILBOX);
+    }
+
+    /// Refuse `address` with this reply, while accepting others.
+    pub fn refuse_with(&self, address: &str, reply: Response) {
+        self.state.refused.borrow_mut().push((address.to_owned(), reply));
     }
 
     /// Connections opened so far.

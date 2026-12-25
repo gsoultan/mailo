@@ -41,8 +41,16 @@ pub enum Credentials {
         /// Password.
         pass: String,
     },
-    /// OAuth 2 bearer token: AUTH XOAUTH2.
+    /// OAuth 2 bearer token: AUTH XOAUTH2, or OAUTHBEARER if XOAUTH2 is
+    /// not offered.
     OAuth2 {
+        /// User (mailbox) name.
+        user: String,
+        /// Access token.
+        token: String,
+    },
+    /// OAuth 2 bearer token: AUTH OAUTHBEARER (RFC 7628) and nothing else.
+    OAuthBearer {
         /// User (mailbox) name.
         user: String,
         /// Access token.
@@ -58,6 +66,9 @@ impl fmt::Debug for Credentials {
                 f.debug_struct("Password").field("user", user).finish_non_exhaustive()
             }
             Credentials::OAuth2 { user, .. } => f.debug_struct("OAuth2").field("user", user).finish_non_exhaustive(),
+            Credentials::OAuthBearer { user, .. } => {
+                f.debug_struct("OAuthBearer").field("user", user).finish_non_exhaustive()
+            }
         }
     }
 }
@@ -162,6 +173,18 @@ pub enum Error {
     /// The server sent bytes it should not have (for example after the
     /// STARTTLS reply).
     Protocol(&'static str),
+    /// A [`CredentialSource`](crate::CredentialSource) had none to give.
+    Credentials {
+        /// Whether asking again later may work.
+        transient: bool,
+        /// Why.
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// Every connection the [`Pool`](crate::Pool) may open is in use, and
+    /// none came back within its `wait_timeout`.
+    PoolFull,
+    /// The pool was [closed](crate::Pool::close).
+    PoolClosed,
 }
 
 impl Error {
@@ -169,7 +192,8 @@ impl Error {
     /// replies, time-outs and network failures.
     pub fn is_transient(&self) -> bool {
         match self {
-            Error::Io(_) | Error::Timeout(_) => true,
+            Error::Io(_) | Error::Timeout(_) | Error::PoolFull => true,
+            Error::Credentials { transient, .. } => *transient,
             Error::Rejected { code, .. } => (400..500).contains(code),
             Error::NoRecipients(r) => r.iter().all(|x| (400..500).contains(&x.code)),
             _ => false,
@@ -189,6 +213,9 @@ impl fmt::Display for Error {
             Error::Address(e) => write!(f, "{e}"),
             Error::NoRecipients(r) => write!(f, "all {} recipients refused", r.len()),
             Error::Protocol(what) => write!(f, "SMTP protocol violation: {what}"),
+            Error::Credentials { source, .. } => write!(f, "no SMTP credentials: {source}"),
+            Error::PoolFull => f.write_str("every pooled SMTP connection is in use"),
+            Error::PoolClosed => f.write_str("the SMTP pool is closed"),
         }
     }
 }
@@ -199,6 +226,7 @@ impl std::error::Error for Error {
             Error::Io(e) => Some(e),
             Error::Reply(e) => Some(e),
             Error::Address(e) => Some(e),
+            Error::Credentials { source, .. } => Some(&**source),
             _ => None,
         }
     }
@@ -366,11 +394,16 @@ impl Client {
     /// Connect, read the greeting, EHLO, upgrade to TLS and log in, as
     /// `cfg` says.
     pub async fn connect(cfg: &Config) -> Result<Client, Error> {
-        let t = cfg.timeouts;
-        with_timeout(t.connect, "connect", Client::open(cfg)).await
+        Client::connect_as(cfg, cfg.credentials.as_ref()).await
     }
 
-    async fn open(cfg: &Config) -> Result<Client, Error> {
+    /// [`connect`](Self::connect), logging in with `credentials` instead of
+    /// those in `cfg`, or not at all.
+    pub async fn connect_as(cfg: &Config, credentials: Option<&Credentials>) -> Result<Client, Error> {
+        with_timeout(cfg.timeouts.connect, "connect", Client::open(cfg, credentials)).await
+    }
+
+    async fn open(cfg: &Config, credentials: Option<&Credentials>) -> Result<Client, Error> {
         let tcp = TcpStream::connect_host(&cfg.host, cfg.port).await?;
         let _ = tcp.set_nodelay(true);
         let raw = if cfg.prefer_ring {
@@ -426,7 +459,7 @@ impl Client {
                 c.ehlo(&cfg.hello_name).await?;
             }
         }
-        if let Some(cred) = &cfg.credentials {
+        if let Some(cred) = credentials {
             if !c.tls && !cfg.allow_plaintext_auth {
                 return Err(Error::Unsupported("AUTH without TLS (set allow_plaintext_auth to permit it)"));
             }
@@ -519,10 +552,32 @@ impl Client {
     async fn auth(&mut self, cred: &Credentials) -> Result<(), Error> {
         let m = self.ext.auth;
         self.out.clear();
+        // These would end a field of the SASL message early.
+        let clean = match cred {
+            Credentials::Password { user, pass } => !user.contains('\0') && !pass.contains('\0'),
+            Credentials::OAuth2 { user, token } | Credentials::OAuthBearer { user, token } => {
+                !user.chars().chain(token.chars()).any(char::is_control)
+            }
+        };
+        if !clean {
+            return Err(Error::Unsupported("control characters in credentials"));
+        }
         match cred {
+            Credentials::OAuthBearer { user, token } | Credentials::OAuth2 { user, token }
+                if m.oauth_bearer && (!m.xoauth2 || matches!(cred, Credentials::OAuthBearer { .. })) =>
+            {
+                proto::auth_oauth_bearer(&mut self.out, user, token, &mut self.scratch);
+                match self.send_secret("AUTH", 235).await {
+                    // An error challenge, to be answered with ^A (RFC 7628
+                    // §3.2.3) before the final reply.
+                    Err(Error::Rejected { code: 334, .. }) => self.command(b"AQ==\r\n", "AUTH", 235).await,
+                    r => r,
+                }
+            }
+            Credentials::OAuthBearer { .. } => Err(Error::Unsupported("AUTH OAUTHBEARER")),
             Credentials::OAuth2 { user, token } => {
                 if !m.xoauth2 {
-                    return Err(Error::Unsupported("AUTH XOAUTH2"));
+                    return Err(Error::Unsupported("AUTH XOAUTH2 or OAUTHBEARER"));
                 }
                 proto::auth_xoauth2(&mut self.out, user, token, &mut self.scratch);
                 match self.send_secret("AUTH", 235).await {
@@ -736,6 +791,45 @@ impl Client {
         Ok(())
     }
 
+    /// Ask whether the server would take a message from `from` (may be
+    /// `""`) to `to`, without sending one: `MAIL`, `RCPT`, then `RSET`. A
+    /// refusal is [`Error::Rejected`].
+    ///
+    /// Use it on your own servers. Others often accept every recipient at
+    /// this point, and many treat the question as abuse.
+    pub async fn check_recipient(&mut self, from: &str, to: &str) -> Result<(), Error> {
+        if self.broken {
+            return Err(Error::Protocol("session is broken; open a new connection"));
+        }
+        let mut utf8 = !from.is_empty() && proto::check_address(from).map_err(Error::Address)?;
+        utf8 |= proto::check_address(to).map_err(Error::Address)?;
+        if utf8 && !self.ext.smtputf8 {
+            return Err(Error::Unsupported("SMTPUTF8 (an address is not ASCII)"));
+        }
+        self.broken = true; // stays so if this future is dropped
+        let r = async {
+            self.out.clear();
+            proto::mail_from(&mut self.out, from, MailParams { smtputf8: utf8, ..MailParams::default() });
+            self.flush_out().await?;
+            self.expect_ok("MAIL FROM").await?;
+            self.out.clear();
+            proto::rcpt_to(&mut self.out, to);
+            self.flush_out().await?;
+            self.expect_ok("RCPT TO").await
+        }
+        .await;
+        self.broken = match &r {
+            Ok(()) | Err(Error::Rejected { .. }) => self.command(b"RSET\r\n", "RSET", 250).await.is_err(),
+            Err(_) => true,
+        };
+        r
+    }
+
+    async fn expect_ok(&mut self, step: &'static str) -> Result<(), Error> {
+        let r = self.read_reply(self.timeouts.command).await?;
+        if r.is_positive() { Ok(()) } else { Err(rejected(step, &r)) }
+    }
+
     /// `NOOP`: check the connection is alive.
     pub async fn noop(&mut self) -> Result<(), Error> {
         if self.broken {
@@ -747,10 +841,15 @@ impl Client {
         r
     }
 
-    /// `QUIT` and close. Errors are ignored: the message is already sent.
+    /// `QUIT` and close. Errors are ignored, since the mail is already
+    /// sent, and a server that does not answer is given 5 seconds at most.
     pub async fn quit(mut self) {
-        let _ = self.command(b"QUIT\r\n", "QUIT", 221).await;
-        let _ = self.io.shutdown().await;
+        let limit = self.timeouts.command.min(Duration::from_secs(5));
+        let _ = timeout(limit, async {
+            let _ = self.command(b"QUIT\r\n", "QUIT", 221).await;
+            let _ = self.io.shutdown().await;
+        })
+        .await;
     }
 
     async fn command(&mut self, cmd: &[u8], step: &'static str, want: u16) -> Result<(), Error> {

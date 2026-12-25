@@ -2,6 +2,8 @@
 //!
 //! * [`Recorder`]: a [`Sender`](mailo_send::Sender) that keeps messages
 //!   instead of delivering them, and fails on request.
+//! * [`Inbox`]: a [`Receiver`](mailo_receive::Receiver) over messages in
+//!   memory.
 //! * [`FakeSmtp`], [`FakeImap`], [`FakePop3`], [`FakeHttp`]: servers on
 //!   loopback, for testing against the real clients without a network.
 //! * [`conformance`]: the checks every mailo sender passes, for people who
@@ -14,7 +16,7 @@
 //! // The code under test.
 //! async fn welcome(mail: &mut impl Sender, to: &str) -> Result<(), Error> {
 //!     let email = Email { from: "app@example.com", to: &[to], subject: "Welcome", ..Email::default() };
-//!     mail.send(&Outgoing { email, bcc: &[] }).await.map(|_| ())
+//!     mail.send(&Outgoing::from(email)).await.map(|_| ())
 //! }
 //!
 //! # kinetio::block_on(async {
@@ -34,6 +36,7 @@
 pub mod conformance;
 mod http;
 mod imap;
+mod inbox;
 mod net;
 mod pop3;
 mod recorder;
@@ -41,6 +44,7 @@ mod smtp;
 
 pub use http::{FakeHttp, Reply, Request};
 pub use imap::FakeImap;
+pub use inbox::Inbox;
 pub use pop3::FakePop3;
 pub use recorder::Recorder;
 pub use smtp::{Delivery, FakeSmtp, Fault};

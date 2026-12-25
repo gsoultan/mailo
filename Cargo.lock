@@ -97,9 +97,9 @@ dependencies = [
 
 [[package]]
 name = "kinetio"
-version = "0.3.1"
+version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad10c49ce5588e19dbaff184b6538c49e2dd4125f0341282d3759ee1f17719d4"
+checksum = "7d07cc640ce7f86ba859f996674145d8d2f5534c55e54c7de2d7b350f13a726e"
 
 [[package]]
 name = "kinetio-http-tls"
@@ -121,8 +121,10 @@ name = "mailo"
 version = "0.1.1"
 dependencies = [
  "mailo-addr",
+ "mailo-aws",
  "mailo-bounce",
  "mailo-codec",
+ "mailo-compose",
  "mailo-dkim",
  "mailo-health",
  "mailo-html",
@@ -131,6 +133,7 @@ dependencies = [
  "mailo-observe",
  "mailo-pop3",
  "mailo-providers",
+ "mailo-receive",
  "mailo-send",
  "mailo-smtp",
  "mailo-template",
@@ -170,6 +173,20 @@ name = "mailo-codec"
 version = "0.1.1"
 
 [[package]]
+name = "mailo-compose"
+version = "0.1.1"
+dependencies = [
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-aws",
+ "mailo-html",
+ "mailo-http",
+ "mailo-send",
+ "mailo-template",
+ "mailo-time",
+]
+
+[[package]]
 name = "mailo-dkim"
 version = "0.1.1"
 dependencies = [
@@ -183,7 +200,9 @@ version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "kinetio",
+ "mailo-addr",
  "mailo-dkim",
+ "mailo-smtp",
 ]
 
 [[package]]
@@ -199,6 +218,7 @@ version = "0.1.1"
 dependencies = [
  "kinetio",
  "kinetio-http-tls",
+ "mailo-addr",
  "mailo-smtp",
  "mailo-time",
 ]
@@ -229,6 +249,7 @@ name = "mailo-observe"
 version = "0.1.1"
 dependencies = [
  "kinetio",
+ "mailo-receive",
  "mailo-send",
 ]
 
@@ -257,6 +278,18 @@ dependencies = [
  "mailo-mime",
  "mailo-send",
  "mailo-smtp",
+ "mailo-time",
+]
+
+[[package]]
+name = "mailo-receive"
+version = "0.1.1"
+dependencies = [
+ "kinetio",
+ "mailo-imap",
+ "mailo-mime",
+ "mailo-pop3",
+ "mailo-send",
  "mailo-time",
 ]
 
@@ -303,13 +336,17 @@ dependencies = [
  "mailo-addr",
  "mailo-aws",
  "mailo-codec",
+ "mailo-compose",
  "mailo-dkim",
+ "mailo-health",
  "mailo-imap",
  "mailo-mime",
  "mailo-pop3",
  "mailo-providers",
+ "mailo-receive",
  "mailo-send",
  "mailo-smtp",
+ "mailo-template",
  "mailo-time",
 ]
 

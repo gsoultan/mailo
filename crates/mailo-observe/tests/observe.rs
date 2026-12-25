@@ -39,7 +39,7 @@ fn mail(subject: &str) -> Outgoing<'_> {
         html: b"678",
         ..Email::default()
     };
-    Outgoing { email, bcc: &["c@example.com"] }
+    Outgoing { email, bcc: &["c@example.com"], ..Outgoing::default() }
 }
 
 /// Keeps every call as text.
@@ -88,7 +88,7 @@ fn values_over_every_bound_are_kept() {
         let m = Metrics::new();
         let to = vec!["a@example.com"; 5001];
         let email = Email { from: "a@example.com", to: &to, ..Email::default() };
-        Observed::new(Fake, "fake", &m).send(&Outgoing { email, bcc: &[] }).await.unwrap();
+        Observed::new(Fake, "fake", &m).send(&Outgoing::from(email)).await.unwrap();
         assert_eq!(m.snapshot().send_recipients.buckets.last().unwrap().1, 1);
     });
 }
@@ -106,7 +106,7 @@ fn observers_pair_and_see_no_personal_data() {
         let log = log.0.borrow();
         assert_eq!(
             log[0],
-            "start Operation { kind: Send, transport: \"fake\", recipients: 3, bytes: 8, attachments: 1 }"
+            "start Operation { kind: Send, transport: \"fake\", recipients: 3, bytes: 8, attachments: 1, limit: 0 }"
         );
         assert_eq!(log[1], "end 1 success rejected=0");
         assert_eq!(log[3], "end 3 success rejected=1");
@@ -128,5 +128,51 @@ fn a_failed_receive_records_no_messages() {
         let got = m.snapshot();
         assert_eq!((got.receive.success, got.receive.retryable, got.received_messages), (1, 1, 2));
         assert_eq!(got.send.total(), 0);
+    });
+}
+
+#[test]
+fn receivers_are_observed_too() {
+    use kinetio::sync::CancellationToken;
+    use mailo_observe::{Observed, Operation, Outcome};
+    use mailo_receive::{Batch, Error, Receiver, Search};
+
+    struct Two;
+    impl Receiver for Two {
+        async fn receive(&mut self, _: usize, mail: &mut Batch) -> Result<(), Error> {
+            mail.clear();
+            (1..=2).for_each(|n| mail.add(b"Subject: x\r\n\r\n", |m| m.uid = n));
+            Ok(())
+        }
+        async fn search(&mut self, _: &Search<'_>, _: usize, _: &mut Batch) -> Result<(), Error> {
+            Err(Error::transient("down"))
+        }
+        async fn idle(&mut self, _: &CancellationToken, _: &mut Batch) -> Result<(), Error> {
+            Ok(())
+        }
+        async fn ping(&mut self) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+    struct Limits(std::cell::Cell<usize>);
+    impl Observer for Limits {
+        type Span = ();
+        fn start(&self, op: &Operation) {
+            self.0.set(self.0.get() + op.limit);
+        }
+        fn end(&self, (): (), _: &Operation, _: &Outcome) {}
+    }
+
+    kinetio::block_on(async {
+        let (m, limits) = (Metrics::new(), Limits(std::cell::Cell::new(0)));
+        let mut r = Observed::new(Two, "imap", (&m, &limits));
+        let mut mail = Batch::new();
+        r.receive(7, &mut mail).await.unwrap();
+        r.search(&Search::default(), 5, &mut mail).await.unwrap_err();
+        r.idle(&CancellationToken::new(), &mut mail).await.unwrap();
+        r.ping().await.unwrap();
+        let got = m.snapshot();
+        assert_eq!((got.receive.success, got.receive.retryable, got.received_messages), (1, 1, 2));
+        assert_eq!((got.ping.success, limits.0.get()), (1, 12));
     });
 }

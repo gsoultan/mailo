@@ -1,0 +1,32 @@
+[package]
+name = "mailo-receive"
+description = "Reading mail with mailo: one Receiver trait over IMAP and POP3, with retries, OAuth, reused connections, bounded memory and buffers that are reused from one batch to the next, on kinetio."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+kinetio.workspace = true
+mailo-mime.workspace = true
+mailo-send.workspace = true
+mailo-time.workspace = true
+mailo-imap = { workspace = true, optional = true }
+mailo-pop3 = { workspace = true, optional = true }
+
+[features]
+default = []
+## `ImapReceiver`.
+imap = ["dep:mailo-imap", "mailo-send/imap"]
+## `Pop3Receiver`.
+pop3 = ["dep:mailo-pop3", "mailo-send/pop3"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

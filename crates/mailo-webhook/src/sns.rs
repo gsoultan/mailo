@@ -293,7 +293,7 @@ impl Verifier {
         }
         .map_err(|e| VerifyError::Cert(e.to_string()))?;
         let mut client = mailo_http::HttpClient::new(base, self.opts.clone());
-        let req = mailo_http::Request { method: "GET", path: &[path.as_bytes()], headers: &[], body: &[] };
+        let req = mailo_http::Request { method: "GET", path: &[path.as_bytes()], query: &[], headers: &[], body: &[] };
         let reply = client.request(&req).await.map_err(|e| VerifyError::Cert(e.to_string()))?;
         if reply.status != 200 {
             return Err(VerifyError::Cert(format!("HTTP status {}", reply.status)));

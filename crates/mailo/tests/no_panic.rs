@@ -131,6 +131,8 @@ fn exercise(input: &[u8], x: &mut mime::Extracted) {
         x.text().len(),
         x.html().len(),
         x.attachments().count(),
+        x.identity(None).map(|i| i.to_string()),
+        x.identity(Some(("INBOX", 1))).map(|i| i.source()),
     );
     if let Ok(m) = mime::parse(input) {
         for h in m.headers().flatten() {
@@ -186,6 +188,78 @@ fn parsers_never_panic_or_stall() {
         assert!(dt < Duration::from_millis(250), "slow input ({dt:?}): {:?}", String::from_utf8_lossy(&input));
     }
     eprintln!("{iters} inputs, slowest {slowest:?}");
+}
+
+/// Whatever the fields hold, the message either is refused or has the
+/// header fields it should have and no others.
+#[test]
+fn untrusted_fields_cannot_add_headers() {
+    let iters: usize = std::env::var("MAILO_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000);
+    let mut rng = Rng(0x51_7c_c1_b7);
+    let bits = [
+        "\r\n",
+        "\n",
+        "\r",
+        "Bcc: x@evil.test",
+        ":",
+        "\0",
+        " ",
+        "\t",
+        "a@b.c",
+        "<",
+        ">",
+        "\"",
+        "\\",
+        "\u{85}",
+        "\u{2028}",
+        "\u{e9}",
+        "?=",
+        "=?utf-8?q?=0D=0A?=",
+        ",",
+        ";",
+        "x",
+        "\u{7f}",
+        "--=_mailo_",
+        "\u{1f600}",
+    ];
+    let mut r = mailo::Renderer::new();
+    let mut sent = 0;
+    for _ in 0..iters {
+        let mut text = || (0..rng.below(8)).map(|_| bits[rng.below(bits.len())]).collect::<String>();
+        let f: Vec<String> = (0..8).map(|_| text()).collect();
+        let from = format!("{} <a@b.c>", f[0]);
+        let to = format!("{} <to@b.c>", f[1]);
+        // Cleaned, a text can always be sent.
+        let subject = mime::sanitize_header(&f[2]);
+        let email = mailo::Email {
+            from: if rng.below(2) == 0 { &from } else { "a@b.c" },
+            to: &[&to, &f[3]],
+            subject: if rng.below(2) == 0 { &subject } else { &f[2] },
+            headers: &[("X-Test", if rng.below(2) == 0 { &f[4] } else { "v" })],
+            attachments: &[mailo::Attachment {
+                filename: if rng.below(2) == 0 { &f[5] } else { "f" },
+                content_id: if rng.below(4) == 0 { &f[6] } else { "" },
+                content_type: if rng.below(4) == 0 { &f[7] } else { "" },
+                data: b"x",
+            }],
+            ..mailo::Email::default()
+        };
+        let Ok(raw) = r.render(&email) else { continue };
+        sent += 1;
+        let known = ["From", "To", "Subject", "MIME-Version", "Date", "Message-ID", "X-Test", "Content-Type"];
+        let m = mime::parse(raw).unwrap();
+        for h in m.headers() {
+            let h = h.unwrap_or_else(|e| panic!("{e}: {}", raw.escape_ascii()));
+            let name = std::str::from_utf8(h.name).unwrap();
+            assert!(known.contains(&name), "{name} was added by {email:?}");
+        }
+        let head = &raw[..codec::find(b"\r\n\r\n", raw).unwrap()];
+        let bare = head.iter().enumerate().any(|(i, &c)| {
+            (c == b'\r' && head.get(i + 1) != Some(&b'\n')) || (c == b'\n' && head[i - 1] != b'\r') || c == 0
+        });
+        assert!(!bare, "{email:?}");
+    }
+    assert!(sent > iters / 50, "only {sent} of {iters} were sent");
 }
 
 #[test]

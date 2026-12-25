@@ -15,6 +15,7 @@ fn mail<'a>(to: &'a [&'a str], subject: &'a str) -> Outgoing<'a> {
     Outgoing {
         email: Email { from: "me@example.com", to, subject, ..Email::default() },
         bcc: &["Boss <BOSS@example.com>"],
+        ..Outgoing::default()
     }
 }
 
