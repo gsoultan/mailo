@@ -1,6 +1,6 @@
 //! Messages that own their contents, for queues and recorders.
 
-use crate::{Attachment, Email, Outgoing, recycle};
+use crate::{Attachment, Email, Envelope, Outgoing, recycle};
 
 /// [`Attachment`] with its own storage.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -41,6 +41,10 @@ pub struct OwnedMessage {
     pub attachments: Vec<OwnedAttachment>,
     /// Unix time for the `Date:` header; `None` means when it is sent.
     pub date: Option<i64>,
+    /// The return path, if not `from`; see [`Envelope::from`].
+    pub envelope_from: Option<String>,
+    /// Who gets the message, if not To, Cc and Bcc; see [`Envelope::to`].
+    pub envelope_to: Vec<String>,
 }
 
 fn own(l: &[&str]) -> Vec<String> {
@@ -71,13 +75,15 @@ impl From<&Outgoing<'_>> for OwnedMessage {
                 })
                 .collect(),
             date: e.date,
+            envelope_from: m.envelope.from.map(str::to_owned),
+            envelope_to: own(m.envelope.to),
         }
     }
 }
 
 impl From<&Email<'_>> for OwnedMessage {
     fn from(e: &Email<'_>) -> Self {
-        OwnedMessage::from(&Outgoing { email: *e, bcc: &[] })
+        OwnedMessage::from(&Outgoing::from(*e))
     }
 }
 
@@ -94,6 +100,8 @@ impl OwnedMessage {
         v.to.extend(self.to.iter().map(String::as_str));
         v.cc.extend(self.cc.iter().map(String::as_str));
         v.bcc.extend(self.bcc.iter().map(String::as_str));
+        v.envelope_to.extend(self.envelope_to.iter().map(String::as_str));
+        v.envelope_from = self.envelope_from.as_deref();
         v.headers.extend(self.headers.iter().map(|(k, x)| (k.as_str(), x.as_str())));
         v.attachments.extend(self.attachments.iter().map(|a| Attachment {
             filename: &a.filename,
@@ -120,6 +128,8 @@ pub struct View<'a> {
     to: Vec<&'a str>,
     cc: Vec<&'a str>,
     bcc: Vec<&'a str>,
+    envelope_from: Option<&'a str>,
+    envelope_to: Vec<&'a str>,
     headers: Vec<(&'a str, &'a str)>,
     attachments: Vec<Attachment<'a>>,
     /// The fields that are not lists.
@@ -138,6 +148,7 @@ impl View<'_> {
                 ..self.email
             },
             bcc: &self.bcc,
+            envelope: Envelope { from: self.envelope_from, to: &self.envelope_to },
         }
     }
 
@@ -147,6 +158,8 @@ impl View<'_> {
             to: recycle(self.to),
             cc: recycle(self.cc),
             bcc: recycle(self.bcc),
+            envelope_from: None,
+            envelope_to: recycle(self.envelope_to),
             headers: recycle(self.headers),
             attachments: recycle(self.attachments),
             email: Email::default(),
@@ -175,8 +188,10 @@ mod tests {
                 date: Some(7),
             },
             bcc: &["e@example.com"],
+            envelope: Envelope { from: Some(""), to: &["f@example.com"] },
         };
-        assert_eq!(out.recipients(), 4);
+        assert_eq!(out.recipients(), 1);
+        assert_eq!(Outgoing { envelope: Envelope::default(), ..out }.recipients(), 4);
         let m = OwnedMessage::from(&out);
         let spare = m.view().into_spare();
         let v = m.view_in(spare);

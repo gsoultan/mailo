@@ -8,6 +8,11 @@
 //!   as [`SuppressionList`], which learns from bounces and complaints.
 //! * [`OneClick`] and [`RequireOneClick`]: the RFC 8058 header pair bulk
 //!   senders must set, and a layer that refuses mail without it.
+//! * [`Failover`]: tries the next sender when one is down.
+//! * [`RateLimited`]: paces sends with a [`Limiter`], such as
+//!   [`TokenBucket`].
+//! * [`Logged`] and [`CatchPanic`]: a log line per send, and panics turned
+//!   into errors.
 //! * [`Background`]: a bounded queue and workers, with a graceful stop.
 //!
 //! Layers wrap a sender and are senders themselves:
@@ -38,7 +43,7 @@
 //!     headers: &unsubscribe.headers(),
 //!     ..Email::default()
 //! };
-//! sender.send(&Outgoing { email, bcc: &[] }).await?; // goes to ok@example.com only
+//! sender.send(&Outgoing::from(email)).await?; // goes to ok@example.com only
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! # }).unwrap();
 //! ```
@@ -48,6 +53,9 @@
 //! included.
 #![forbid(unsafe_code)]
 
+mod failover;
+mod limit;
+mod log;
 mod message;
 mod retry;
 #[cfg(feature = "smtp")]
@@ -60,6 +68,9 @@ use std::error::Error as StdError;
 use std::fmt;
 use std::time::Duration;
 
+pub use failover::{BoxSender, Failover, Senders};
+pub use limit::{Limiter, RateLimited, TokenBucket};
+pub use log::{CatchPanic, LogEntry, Logged};
 pub use mailo_mime::{Attachment, Email};
 pub use message::{OwnedAttachment, OwnedMessage, View};
 pub use retry::{RetryConfig, Retryable, retry};
@@ -77,12 +88,49 @@ pub struct Outgoing<'a> {
     pub email: Email<'a>,
     /// Blind-copy recipients.
     pub bcc: &'a [&'a str],
+    /// Who the message is really from and to, where that differs from its
+    /// headers.
+    pub envelope: Envelope<'a>,
+}
+
+impl<'a> From<Email<'a>> for Outgoing<'a> {
+    fn from(email: Email<'a>) -> Self {
+        Outgoing { email, ..Outgoing::default() }
+    }
 }
 
 impl Outgoing<'_> {
-    /// How many recipients the message names, valid or not.
+    /// How many recipients the message goes to, valid or not.
     pub fn recipients(&self) -> usize {
-        self.email.to.len() + self.email.cc.len() + self.bcc.len()
+        match self.envelope.to.len() {
+            0 => self.email.to.len() + self.email.cc.len() + self.bcc.len(),
+            n => n,
+        }
+    }
+}
+
+/// The SMTP envelope, separate from the headers people see. The default
+/// derives it from them.
+///
+/// Set [`to`](Self::to) to deliver one copy per recipient while each still
+/// shows the whole To line, and [`from`](Self::from) for a return path that
+/// tells you which recipient bounced. Provider APIs cannot do either: they
+/// refuse the message with [`Error::EnvelopeUnsupported`] rather than mail
+/// people the envelope leaves out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Envelope<'a> {
+    /// The return path, where bounces go; `Some("")` for none (`<>`).
+    /// `None` uses [`Email::from`].
+    pub from: Option<&'a str>,
+    /// Exactly who gets the message. Unless empty, it replaces To, Cc and
+    /// Bcc for delivery, so a Bcc recipient must be named here too.
+    pub to: &'a [&'a str],
+}
+
+impl Envelope<'_> {
+    /// Whether nothing is overridden.
+    pub fn is_default(&self) -> bool {
+        self.from.is_none() && self.to.is_empty()
     }
 }
 
@@ -148,6 +196,12 @@ pub enum Error {
         /// The transport's error.
         source: Box<dyn StdError + Send + Sync>,
     },
+    /// Every sender [`Failover`] tried failed, in order.
+    Failover(Vec<Error>),
+    /// [`Failover`] has no senders.
+    NoSenders,
+    /// This sender cannot deliver to an [`Envelope`] of your own.
+    EnvelopeUnsupported,
     /// The message names nobody to send to.
     NoRecipients,
     /// Every recipient is on the suppression list.
@@ -179,10 +233,12 @@ impl Error {
         Error::Transport { retryable: true, retry_after: None, source: e.into() }
     }
 
-    /// The transport's own error, if it is an `E`.
+    /// The transport's own error, if it is an `E`. After a failover, the
+    /// first `E` of any sender.
     pub fn downcast_ref<E: StdError + 'static>(&self) -> Option<&E> {
         match self {
             Error::Transport { source, .. } | Error::SuppressionLookup(source) => source.downcast_ref(),
+            Error::Failover(all) => all.iter().find_map(Error::downcast_ref),
             _ => None,
         }
     }
@@ -193,6 +249,8 @@ impl Retryable for Error {
         match self {
             Error::Transport { retryable, .. } => *retryable,
             Error::SuppressionLookup(_) => true,
+            // The last one either gave up on the message or was the last hope.
+            Error::Failover(all) => all.last().is_some_and(Retryable::is_retryable),
             _ => false,
         }
     }
@@ -200,6 +258,13 @@ impl Retryable for Error {
     fn retry_after(&self) -> Option<Duration> {
         match self {
             Error::Transport { retry_after, .. } => *retry_after,
+            // Worth trying again as soon as one sender is.
+            Error::Failover(all) if self.is_retryable() => all
+                .iter()
+                .filter(|e| e.is_retryable())
+                .map(Retryable::retry_after)
+                .reduce(|a, b| a.zip(b).map(|(a, b)| a.min(b)))
+                .flatten(),
             _ => None,
         }
     }
@@ -209,6 +274,14 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Transport { source, .. } => write!(f, "{source}"),
+            Error::Failover(all) => {
+                f.write_str("every sender failed: ")?;
+                all.iter().enumerate().try_for_each(|(i, e)| write!(f, "{}{e}", if i > 0 { "; " } else { "" }))
+            }
+            Error::NoSenders => f.write_str("there are no senders"),
+            Error::EnvelopeUnsupported => {
+                f.write_str("this sender cannot deliver to a separate envelope, only to To, Cc and Bcc")
+            }
             Error::NoRecipients => f.write_str("the message has no recipients"),
             Error::AllSuppressed => f.write_str("every recipient is suppressed"),
             Error::SuppressionLookup(e) => write!(f, "suppression lookup failed: {e}"),

@@ -99,6 +99,7 @@ fn layers_and_sender_allocate_nothing_after_warm_up() {
                 ..Email::default()
             },
             bcc: &["c@example.com"],
+            ..Outgoing::default()
         };
         for round in 0..ROUNDS + 3 {
             if round == 3 {

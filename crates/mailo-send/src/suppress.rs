@@ -7,7 +7,7 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use crate::{Email, Error, Outgoing, Receipt, Sender, recycle};
+use crate::{Email, Envelope, Error, Outgoing, Receipt, Sender, recycle};
 
 /// Decides whether mail to an address is withheld. [`Suppress`] asks once
 /// per recipient on every send, so back it with something fast.
@@ -53,7 +53,8 @@ pub fn normalize_address(address: &str) -> String {
 type OnSuppressed = Box<dyn FnMut(&str)>;
 
 /// Removes suppressed recipients from To, Cc and Bcc before the message
-/// reaches the inner sender. A message with nobody left fails with
+/// reaches the inner sender. If the message has an [`Envelope`] with its
+/// own recipients, those are the ones checked and removed. A message with nobody left fails with
 /// [`Error::AllSuppressed`].
 ///
 /// When the list cannot be read the send fails: a list that is down is not
@@ -133,6 +134,18 @@ impl<S, L: Suppressor> Suppress<S, L> {
 
 impl<S: Sender, L: Suppressor> Sender for Suppress<S, L> {
     async fn send(&mut self, m: &Outgoing<'_>) -> Result<Receipt, Error> {
+        if !m.envelope.to.is_empty() {
+            let mut to: Vec<&str> = recycle(std::mem::take(&mut self.spare[0]));
+            self.keep(m.envelope.to, &mut to).await?;
+            // An empty envelope would mean "everyone in the headers".
+            let r = if to.is_empty() {
+                Err(Error::AllSuppressed)
+            } else {
+                self.inner.send(&Outgoing { envelope: Envelope { to: &to, ..m.envelope }, ..*m }).await
+            };
+            self.spare[0] = recycle(to);
+            return r;
+        }
         let [mut to, mut cc, mut bcc]: [Vec<&str>; 3] = std::mem::take(&mut self.spare);
         self.keep(m.email.to, &mut to).await?;
         self.keep(m.email.cc, &mut cc).await?;
@@ -140,7 +153,7 @@ impl<S: Sender, L: Suppressor> Sender for Suppress<S, L> {
         let r = if m.recipients() > 0 && to.is_empty() && cc.is_empty() && bcc.is_empty() {
             Err(Error::AllSuppressed)
         } else {
-            self.inner.send(&Outgoing { email: Email { to: &to, cc: &cc, ..m.email }, bcc: &bcc }).await
+            self.inner.send(&Outgoing { email: Email { to: &to, cc: &cc, ..m.email }, bcc: &bcc, ..*m }).await
         };
         self.spare = [recycle(to), recycle(cc), recycle(bcc)];
         r

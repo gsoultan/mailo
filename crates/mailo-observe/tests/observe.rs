@@ -39,7 +39,7 @@ fn mail(subject: &str) -> Outgoing<'_> {
         html: b"678",
         ..Email::default()
     };
-    Outgoing { email, bcc: &["c@example.com"] }
+    Outgoing { email, bcc: &["c@example.com"], ..Outgoing::default() }
 }
 
 /// Keeps every call as text.
@@ -88,7 +88,7 @@ fn values_over_every_bound_are_kept() {
         let m = Metrics::new();
         let to = vec!["a@example.com"; 5001];
         let email = Email { from: "a@example.com", to: &to, ..Email::default() };
-        Observed::new(Fake, "fake", &m).send(&Outgoing { email, bcc: &[] }).await.unwrap();
+        Observed::new(Fake, "fake", &m).send(&Outgoing::from(email)).await.unwrap();
         assert_eq!(m.snapshot().send_recipients.buckets.last().unwrap().1, 1);
     });
 }

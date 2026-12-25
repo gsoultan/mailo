@@ -1,19 +1,15 @@
 //! Sending in the background.
 
-use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fmt;
-use std::future::{Future, poll_fn};
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::pin::pin;
 use std::rc::Rc;
-use std::task::Poll;
 
 use kinetio::JoinSet;
 use kinetio::future::{Either, select};
 use kinetio::sync::{CancellationToken, Notify, Semaphore};
 
+use crate::log::no_panic;
 use crate::{Error, OwnedMessage, Receipt, Sender, View};
 
 /// Sizes of a [`Background`] sender.
@@ -286,22 +282,4 @@ where
         }
         (done.borrow_mut())(message, result);
     }
-}
-
-/// Run a send, turning a panic into an error so one bad message does not
-/// take the worker with it.
-async fn no_panic(f: impl Future<Output = Result<Receipt, Error>>) -> Result<Receipt, Error> {
-    let mut f = pin!(f);
-    poll_fn(|cx| match catch_unwind(AssertUnwindSafe(|| f.as_mut().poll(cx))) {
-        Ok(p) => p,
-        Err(payload) => Poll::Ready(Err(Error::Panicked(panic_text(&*payload)))),
-    })
-    .await
-}
-
-fn panic_text(p: &(dyn Any + Send)) -> String {
-    p.downcast_ref::<&str>()
-        .map(|s| (*s).to_owned())
-        .or_else(|| p.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "unknown panic".to_owned())
 }

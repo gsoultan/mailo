@@ -337,7 +337,7 @@ fn the_suite_catches_a_careless_sender() {
 
 fn mail<'a>(to: &'a [&'a str]) -> Outgoing<'a> {
     let email = mailo_send::Email { from: "Me <me@example.com>", to, subject: "x", text: b"hi", ..Default::default() };
-    Outgoing { email, bcc: &[] }
+    Outgoing::from(email)
 }
 
 #[test]

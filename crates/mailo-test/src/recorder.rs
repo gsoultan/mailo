@@ -53,12 +53,15 @@ impl Recorder {
         self.0.borrow().sent.last().cloned()
     }
 
-    /// The messages addressed to `address` in To, Cc or Bcc. Letter case
-    /// and display names do not matter.
+    /// The messages that went to `address`: in To, Cc or Bcc, or in the
+    /// envelope if the message has its own. Letter case and display names
+    /// do not matter.
     pub fn to(&self, address: &str) -> Vec<OwnedMessage> {
         let want = normalize_address(address);
         let named = |l: &[String]| l.iter().any(|a| normalize_address(a) == want);
-        self.0.borrow().sent.iter().filter(|m| named(&m.to) || named(&m.cc) || named(&m.bcc)).cloned().collect()
+        self.0.borrow().sent.iter().filter(|m| {
+            if m.envelope_to.is_empty() { named(&m.to) || named(&m.cc) || named(&m.bcc) } else { named(&m.envelope_to) }
+        }).cloned().collect()
     }
 
     /// Make every send fail with the error `f` returns.

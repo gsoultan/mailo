@@ -26,7 +26,7 @@
 //! let mut sender = Observed::new(Transport, "smtp", Arc::clone(&metrics));
 //!
 //! let email = Email { from: "me@example.com", to: &["you@example.com"], text: b"Hi", ..Email::default() };
-//! sender.send(&Outgoing { email, bcc: &[] }).await?;
+//! sender.send(&Outgoing::from(email)).await?;
 //!
 //! let seen = metrics.snapshot();
 //! assert_eq!(seen.send.success, 1);

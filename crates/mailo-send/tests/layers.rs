@@ -89,7 +89,7 @@ fn suppressed_recipients_are_removed_everywhere() {
 
         let to = ["ok@example.com", "bad@Example.com"];
         let email = mail(&to, &["CC@example.com"]);
-        s.send(&Outgoing { email, bcc: &["B <bad@example.com>", "b@example.com"] }).await.unwrap();
+        s.send(&Outgoing { email, bcc: &["B <bad@example.com>", "b@example.com"], ..Outgoing::default() }).await.unwrap();
         {
             let sent = fake.sent.borrow();
             assert_eq!(sent[0].to, ["ok@example.com"]);
@@ -99,13 +99,13 @@ fn suppressed_recipients_are_removed_everywhere() {
         assert_eq!(*dropped.borrow(), ["bad@Example.com", "CC@example.com", "B <bad@example.com>"]);
 
         // Nobody left: nothing is sent, and retrying is pointless.
-        let e = s.send(&Outgoing { email: mail(&["bad@example.com"], &[]), bcc: &[] }).await.unwrap_err();
+        let e = s.send(&Outgoing::from(mail(&["bad@example.com"], &[]))).await.unwrap_err();
         assert!(matches!(e, Error::AllSuppressed) && !e.is_retryable());
         assert_eq!(fake.sent.borrow().len(), 1);
 
         // Taken off the list, the address gets mail again.
         assert_eq!(list.remove("BAD@example.com").unwrap().reason, Reason::Complaint);
-        s.send(&Outgoing { email: mail(&["bad@example.com"], &[]), bcc: &[] }).await.unwrap();
+        s.send(&Outgoing::from(mail(&["bad@example.com"], &[]))).await.unwrap();
         assert_eq!(fake.sent.borrow().len(), 2);
     });
 }
@@ -114,7 +114,7 @@ fn suppressed_recipients_are_removed_everywhere() {
 fn a_broken_list_stops_mail_unless_told_otherwise() {
     kinetio::block_on(async {
         let fake = Fake::default();
-        let m = Outgoing { email: mail(&["a@example.com"], &[]), bcc: &[] };
+        let m = Outgoing::from(mail(&["a@example.com"], &[]));
         let e = Suppress::new(fake.clone(), Broken).send(&m).await.unwrap_err();
         assert!(e.is_retryable() && e.downcast_ref::<Down>().is_some());
         assert!(fake.sent.borrow().is_empty());
@@ -129,10 +129,10 @@ fn one_click_is_required() {
         let fake = Fake::default();
         let mut s = RequireOneClick::new(fake.clone());
         let email = mail(&["a@example.com"], &[]);
-        let e = s.send(&Outgoing { email, bcc: &[] }).await.unwrap_err();
+        let e = s.send(&Outgoing::from(email)).await.unwrap_err();
         assert!(matches!(e, Error::OneClickRequired) && !e.is_retryable());
         let h = OneClick::new(&["https://example.com/u"]).unwrap();
-        s.send(&Outgoing { email: Email { headers: &h.headers(), ..email }, bcc: &[] }).await.unwrap();
+        s.send(&Outgoing::from(Email { headers: &h.headers(), ..email })).await.unwrap();
         assert_eq!(fake.sent.borrow().len(), 1);
     });
 }
@@ -310,4 +310,166 @@ fn webhook_events_reach_the_list() {
     let e = list.get("hard@example.com").unwrap();
     assert_eq!((e.reason, e.at, e.detail.as_str()), (Reason::HardBounce, 1_798_200_000, "550 \"gone\""));
     assert_eq!(list.get("spam@example.com").unwrap().reason, Reason::Complaint);
+}
+
+/// Fails every message with the error `0` makes, counting them.
+struct Refuses(fn() -> Error, Rc<Cell<usize>>);
+impl Sender for Refuses {
+    async fn send(&mut self, _: &Outgoing<'_>) -> Result<Receipt, Error> {
+        self.1.set(self.1.get() + 1);
+        Err((self.0)())
+    }
+    async fn ping(&mut self) -> Result<(), Error> {
+        Err((self.0)())
+    }
+}
+
+#[test]
+fn failover_moves_on_only_when_it_helps() {
+    kinetio::block_on(async {
+        let m = Outgoing::from(mail(&["a@example.com"], &[]));
+        let hits = Rc::new(Cell::new(0));
+        let down = |e| Refuses(e, Rc::clone(&hits));
+        let ok = Fake::default();
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&seen);
+        let mut s = Failover::new((down(|| Error::transient("busy")), ok.clone()))
+            .on_fail(move |i, e| log.borrow_mut().push(format!("{i} {e}")));
+        s.send(&m).await.unwrap();
+        s.ping().await.unwrap();
+        assert_eq!(*seen.borrow(), ["0 busy"]);
+        assert_eq!(ok.sent.borrow().len(), 1);
+
+        // The message's fault: nobody else is asked, and the error is plain.
+        let mut s = Failover::new((down(|| Error::permanent("bad address")), ok.clone()));
+        assert!(matches!(s.send(&m).await, Err(Error::Transport { retryable: false, .. })));
+        assert_eq!(ok.sent.borrow().len(), 1);
+        let mut s = Failover::new((down(|| Error::permanent("key revoked")), ok.clone())).when(|_| true);
+        s.send(&m).await.unwrap();
+
+        // Everything down: all errors, in order.
+        hits.set(0);
+        let mut s = Failover::new(vec![down(|| Error::transient("one")), down(|| Error::transient("two"))]);
+        let e = s.send(&m).await.unwrap_err();
+        assert_eq!((e.to_string().as_str(), hits.get()), ("every sender failed: one; two", 2));
+        assert!(e.is_retryable() && e.retry_after().is_none());
+        assert_eq!(s.ping().await.unwrap_err().to_string(), "every sender failed: one; two");
+
+        let mut s = Failover::new(Vec::<Fake>::new());
+        let e = s.send(&m).await.unwrap_err();
+        assert!(matches!(e, Error::NoSenders) && !e.is_retryable());
+        assert!(matches!(s.ping().await, Err(Error::NoSenders)));
+
+        // Types picked at run time.
+        let mut s = Failover::new([BoxSender::new(down(|| Error::transient("x"))), BoxSender::new(ok.clone())]);
+        s.send(&m).await.unwrap();
+        assert_eq!(ok.sent.borrow().len(), 3);
+    });
+}
+
+#[test]
+fn failover_errors_keep_their_details() {
+    let after = |s| Error::Transport { retryable: true, retry_after: Some(Duration::from_secs(s)), source: "x".into() };
+    let e = Error::Failover(vec![after(9), after(3)]);
+    assert_eq!(e.retry_after(), Some(Duration::from_secs(3)));
+    // One that named no delay may be back at once.
+    assert_eq!(Error::Failover(vec![after(9), Error::transient("x")]).retry_after(), None);
+    let e = Error::Failover(vec![after(9), Error::permanent(std::io::Error::other("disk"))]);
+    assert!(!e.is_retryable() && e.retry_after().is_none());
+    assert_eq!(e.downcast_ref::<std::io::Error>().unwrap().to_string(), "disk");
+}
+
+#[test]
+fn rate_limit_paces_sends_and_not_pings() {
+    kinetio::block_on(async {
+        let bucket = Rc::new(TokenBucket::new(Duration::from_millis(20), 2));
+        let fake = Fake::default();
+        let mut s = RateLimited::new(fake.clone(), Rc::clone(&bucket));
+        let m = Outgoing::from(mail(&["a@example.com"], &[]));
+        let t = std::time::Instant::now();
+        for _ in 0..5 {
+            s.send(&m).await.unwrap();
+        }
+        assert!(t.elapsed() >= Duration::from_millis(59), "{:?}", t.elapsed());
+        for _ in 0..100 {
+            s.ping().await.unwrap();
+        }
+        // Giving up costs the others nothing.
+        let b = TokenBucket::new(Duration::from_millis(50), 1);
+        b.wait().await.unwrap();
+        for _ in 0..20 {
+            assert!(timeout(Duration::from_millis(1), b.wait()).await.is_err());
+        }
+        timeout(Duration::from_secs(5), b.wait()).await.unwrap().unwrap();
+        assert!(b.try_take().unwrap_err() <= Duration::from_millis(50));
+    });
+}
+
+#[test]
+fn log_lines() {
+    kinetio::block_on(async {
+        let lines = Rc::new(RefCell::new(Vec::new()));
+        let log = |e: &LogEntry<'_>| {
+            // The duration differs from run to run.
+            let line = e.to_string();
+            let (a, b) = line.split_once(" duration=").unwrap();
+            lines.borrow_mut().push(format!("{a} {}", b.split_once(' ').unwrap().1));
+        };
+        let mut s = Logged::new(Fake::default(), log);
+        let mut email = mail(&["a@example.com", "\"B\" <b@example.com>"], &["c@example.com"]);
+        email.text = b"hello";
+        s.send(&Outgoing::from(email)).await.unwrap();
+        email.subject = "hang";
+        assert!(timeout(Duration::from_millis(5), s.send(&Outgoing::from(email))).await.is_err());
+        s.ping().await.unwrap();
+        let mut s = s.verbose();
+        email.subject = "fail";
+        s.send(&Outgoing::from(email)).await.unwrap_err();
+        email.subject = "x\r\nsend recipients=0 \u{1b}[2J";
+        s.send(&Outgoing::from(email)).await.unwrap();
+        assert_eq!(
+            *lines.borrow(),
+            [
+                "send recipients=3 attachments=0 bytes=5 result=success",
+                "send recipients=3 attachments=0 bytes=5 result=cancelled",
+                "send recipients=3 attachments=0 bytes=5 result=permanent from=\"me@example.com\" \
+                 to=[\"a@example.com\", \"\\\"B\\\" <b@example.com>\"] subject=\"fail\" error=\"no\"",
+                "send recipients=3 attachments=0 bytes=5 result=success from=\"me@example.com\" \
+                 to=[\"a@example.com\", \"\\\"B\\\" <b@example.com>\"] \
+                 subject=\"x\\r\\nsend recipients=0 \\u{1b}[2J\"",
+            ]
+        );
+    });
+}
+
+#[test]
+fn panics_become_errors() {
+    kinetio::block_on(async {
+        let mut s = CatchPanic::new(Fake::default());
+        let email = Email { subject: "panic", ..mail(&["a@example.com"], &[]) };
+        let e = s.send(&Outgoing::from(email)).await.unwrap_err();
+        assert!(matches!(&e, Error::Panicked(m) if m == "boom") && !e.is_retryable());
+        s.send(&Outgoing::from(mail(&["a@example.com"], &[]))).await.unwrap();
+    });
+}
+
+#[test]
+fn suppression_checks_the_envelope() {
+    kinetio::block_on(async {
+        let list = SuppressionList::new();
+        list.add("bad@example.com", Reason::Complaint);
+        let fake = Fake::default();
+        let mut s = Suppress::new(fake.clone(), Arc::new(list));
+        let email = mail(&["everyone@example.com"], &[]);
+        let to = |to| Outgoing { email, envelope: Envelope { from: Some("bounce+1@example.com"), to }, ..Outgoing::default() };
+        s.send(&to(&["Bad <BAD@example.com>", "ok@example.com"])).await.unwrap();
+        // Never falls back to the headers.
+        assert!(matches!(s.send(&to(&["bad@example.com"])).await, Err(Error::AllSuppressed)));
+        let sent = fake.sent.borrow();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].envelope_to, ["ok@example.com"]);
+        assert_eq!(sent[0].envelope_from.as_deref(), Some("bounce+1@example.com"));
+        assert_eq!(sent[0].to, ["everyone@example.com"]);
+    });
 }

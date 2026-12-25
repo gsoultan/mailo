@@ -150,6 +150,9 @@ macro_rules! impl_sender {
     ($($t:ty),*) => {$(
         impl mailo_send::Sender for $t {
             async fn send(&mut self, m: &mailo_send::Outgoing<'_>) -> Result<mailo_send::Receipt, mailo_send::Error> {
+                if !m.envelope.is_default() {
+                    return Err(mailo_send::Error::EnvelopeUnsupported);
+                }
                 <$t>::send(self, &m.email, m.bcc).await.map_err(mailo_send::Error::transport)?;
                 Ok(mailo_send::Receipt::default())
             }

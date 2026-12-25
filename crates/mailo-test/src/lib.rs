@@ -14,7 +14,7 @@
 //! // The code under test.
 //! async fn welcome(mail: &mut impl Sender, to: &str) -> Result<(), Error> {
 //!     let email = Email { from: "app@example.com", to: &[to], subject: "Welcome", ..Email::default() };
-//!     mail.send(&Outgoing { email, bcc: &[] }).await.map(|_| ())
+//!     mail.send(&Outgoing::from(email)).await.map(|_| ())
 //! }
 //!
 //! # kinetio::block_on(async {

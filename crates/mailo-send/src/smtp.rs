@@ -79,10 +79,14 @@ impl Sender for SmtpSender {
     /// renderer does, and reported in [`Receipt::rejected`].
     async fn send(&mut self, m: &Outgoing<'_>) -> Result<Receipt, Error> {
         self.build(m)?;
-        let from = mailo_addr::parse(m.email.from).map_err(Error::permanent)?.email;
+        let from = match m.envelope.from {
+            Some(f) if f.trim().is_empty() => "",
+            f => mailo_addr::parse(f.unwrap_or(m.email.from)).map_err(Error::permanent)?.email,
+        };
         let mut receipt = Receipt::default();
         let mut to: Vec<&str> = std::mem::take(&mut self.spare);
-        for &r in m.email.to.iter().chain(m.email.cc).chain(m.bcc) {
+        let derived = if m.envelope.to.is_empty() { [m.email.to, m.email.cc, m.bcc] } else { [m.envelope.to, &[], &[]] };
+        for &r in derived.into_iter().flatten() {
             match mailo_addr::parse(r) {
                 Ok(a) => to.push(a.email),
                 Err(e) => receipt.rejected.push(Rejected { address: r.to_owned(), code: 0, text: e.to_string() }),
