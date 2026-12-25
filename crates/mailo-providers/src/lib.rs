@@ -29,6 +29,8 @@ pub mod ses;
 
 pub use mailo_http as http;
 pub use mailo_mime::{Attachment, Email};
+pub use mailo_send::RetryConfig;
+use mailo_send::{Retryable, retry};
 
 /// Longest error body kept in [`Error::Http`], as in gsmail.
 const MAX_ERROR_BODY: usize = 4096;
@@ -134,41 +136,30 @@ impl From<io::Error> for Error {
     }
 }
 
-/// How often and how fast a failed send is repeated. The defaults match
-/// gsmail's: 3 retries, 500 ms doubling up to 5 s.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct RetryConfig {
-    /// Retries after the first attempt (0 for none).
-    pub max_retries: u32,
-    /// Wait before the first retry.
-    pub initial_interval: Duration,
-    /// Longest wait between retries.
-    pub max_interval: Duration,
-    /// Growth of the wait after each retry (at least 1).
-    pub multiplier: f64,
-    /// Longest `Retry-After` obeyed; a longer one fails the send at once,
-    /// so a server cannot stall the caller.
-    pub max_retry_after: Duration,
+impl Retryable for Error {
+    fn is_retryable(&self) -> bool {
+        Error::is_retryable(self)
+    }
+    fn retry_after(&self) -> Option<Duration> {
+        Error::retry_after(self)
+    }
 }
 
-impl Default for RetryConfig {
-    fn default() -> Self {
-        RetryConfig {
-            max_retries: 3,
-            initial_interval: Duration::from_millis(500),
-            max_interval: Duration::from_secs(5),
-            multiplier: 2.0,
-            max_retry_after: Duration::from_secs(60),
+/// Lets the provider senders go wherever a [`mailo_send::Sender`] does.
+macro_rules! impl_sender {
+    ($($t:ty),*) => {$(
+        impl mailo_send::Sender for $t {
+            async fn send(&mut self, m: &mailo_send::Outgoing<'_>) -> Result<mailo_send::Receipt, mailo_send::Error> {
+                <$t>::send(self, &m.email, m.bcc).await.map_err(mailo_send::Error::transport)?;
+                Ok(mailo_send::Receipt::default())
+            }
+            async fn ping(&mut self) -> Result<(), mailo_send::Error> {
+                <$t>::ping(self).await.map_err(mailo_send::Error::transport)
+            }
         }
-    }
+    )*};
 }
-
-impl RetryConfig {
-    fn next(&self, wait: Duration) -> Duration {
-        let m = if self.multiplier.is_finite() && self.multiplier >= 1.0 { self.multiplier } else { 2.0 };
-        wait.mul_f64(m.min(1e6)).min(self.max_interval)
-    }
-}
+impl_sender!(sendgrid::Sender, mailgun::Sender, postmark::Sender, ses::Sender);
 
 /// What every sender shares: the connection, the request body being
 /// built, scratch space and the retry policy.
@@ -223,28 +214,13 @@ impl Core {
         headers: &[&[u8]],
         ok: fn(u16) -> bool,
     ) -> Result<(), Error> {
-        let mut wait = self.retry.initial_interval;
-        let mut attempt = 0u32;
-        loop {
-            let body: &[u8] = if method == "GET" { &[] } else { &self.body };
-            let req = http::Request { method, path, headers, body };
-            let err = match self.http.request(&req).await {
-                Ok(r) if ok(r.status) => return Ok(()),
-                Ok(r) => Error::http(provider, &r),
-                Err(e) => e.into(),
-            };
-            if !err.is_retryable() || attempt >= self.retry.max_retries {
-                return Err(err);
-            }
-            let d = match err.retry_after() {
-                Some(d) if d > self.retry.max_retry_after => return Err(err),
-                Some(d) => d,
-                None => wait,
-            };
-            kinetio::time::sleep(d).await;
-            wait = self.retry.next(wait);
-            attempt += 1;
-        }
+        let body: &[u8] = if method == "GET" { &[] } else { &self.body };
+        let http = &mut self.http;
+        retry(&self.retry, async || {
+            let r = http.request(&http::Request { method, path, headers, body }).await?;
+            if ok(r.status) { Ok(()) } else { Err(Error::http(provider, &r)) }
+        })
+        .await
     }
 
     /// Shrink a body buffer that a large attachment grew.

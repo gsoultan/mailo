@@ -20,6 +20,9 @@ mailo-smtp = { workspace = true, optional = true }
 mailo-imap = { workspace = true, optional = true }
 mailo-pop3 = { workspace = true, optional = true }
 mailo-providers = { workspace = true, optional = true }
+mailo-send = { workspace = true, optional = true }
+mailo-health = { workspace = true, optional = true }
+mailo-observe = { workspace = true, optional = true }
 mailo-bounce = { workspace = true, optional = true }
 mailo-webhook = { workspace = true, optional = true }
 mailo-template = { workspace = true, optional = true }
@@ -27,19 +30,26 @@ mailo-html = { workspace = true, optional = true }
 mailo-url = { workspace = true, optional = true }
 
 [features]
-default = ["smtp", "imap", "pop3"]
+default = ["smtp", "imap", "pop3", "send"]
 ## SMTP client and server (`mailo::smtp`), on kinetio.
-smtp = ["dep:mailo-smtp"]
+smtp = ["dep:mailo-smtp", "mailo-send?/smtp"]
 ## IMAP client (`mailo::imap`), on kinetio.
-imap = ["dep:mailo-imap"]
+imap = ["dep:mailo-imap", "mailo-send?/imap"]
 ## POP3 client (`mailo::pop3`), on kinetio.
-pop3 = ["dep:mailo-pop3"]
+pop3 = ["dep:mailo-pop3", "mailo-send?/pop3"]
 ## SendGrid, Mailgun, Postmark and Amazon SES senders (`mailo::providers`).
 providers = ["dep:mailo-providers"]
+## The `Sender` trait, retries, suppression list, one-click unsubscribe and
+## background worker (`mailo::send`).
+send = ["dep:mailo-send"]
+## SPF, DKIM, DMARC and MX checks (`mailo::health`).
+health = ["dep:mailo-health"]
+## Tracing and metrics hooks (`mailo::observe`).
+observe = ["dep:mailo-observe", "send"]
 ## Bounce and complaint reports read from raw messages (`mailo::bounce`).
-bounce = ["dep:mailo-bounce"]
+bounce = ["dep:mailo-bounce", "mailo-send?/bounce"]
 ## Provider webhook events and signature checks (`mailo::webhook`).
-webhook = ["dep:mailo-webhook"]
+webhook = ["dep:mailo-webhook", "mailo-send?/webhook"]
 ## Handlebars and Go templates (`mailo::template`).
 template = ["dep:mailo-template"]
 ## Outlook-compatible HTML (`mailo::html`).

@@ -1,14 +1,20 @@
 [package]
 name = "mailo-observe"
-description = "Our own span + metric hook traits that every sender/receiver calls"
+description = "Tracing and metrics hooks for mailo senders and receivers: an Observer trait to connect any backend, and built-in counters and histograms. Records counts only, never addresses or content."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
+mailo-send.workspace = true
+
+[dev-dependencies]
+kinetio.workspace = true
 
 [lints]
 workspace = true
