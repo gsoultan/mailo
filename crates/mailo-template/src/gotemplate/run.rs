@@ -10,8 +10,8 @@ use super::builtins::{Builtin, Made, NULL, shown, time_method};
 use super::printf::Printer;
 use super::value::{Shape, Value, as_data, sort_members, weight};
 use super::{Block, Called, Escapers, NONE, Node, Number, Operand, Program, Span, Term, Variable, escapers, show};
-use crate::data::member_named;
 use crate::Data;
+use crate::data::member_named;
 
 type Result<T> = core::result::Result<T, String>;
 

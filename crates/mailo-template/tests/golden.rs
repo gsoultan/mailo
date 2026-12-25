@@ -1,6 +1,6 @@
 //! Output compared with raymond's own, case by case. The corpus is made by
-//! `golden/gen.sh`, which renders every case with raymond v2.0.2: its test
-//! tables, the mustache spec, mail-style templates and random templates.
+//! `golden/gen.sh`, which renders every case with raymond v2.0.2:
+//! handwritten cases, mail-style templates and random templates.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 use mailo_template::{Data, Error, Handlebars, Scratch};

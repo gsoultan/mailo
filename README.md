@@ -68,8 +68,8 @@ connecting each time.
 | `mailo-aws` | AWS SigV4 signing and the AWS default credential chain (environment, profiles, `credential_process`, assume-role, web identity, ECS/EKS, EC2 IMDSv2) without the AWS SDK |
 | `mailo-bounce` | Bounce (RFC 3464 DSN) and complaint (RFC 5965 ARF) reports read from raw messages, with gsmail's hard/soft rule |
 | `mailo-webhook` | SES (via SNS), SendGrid, Mailgun and Postmark webhook events, and each provider's signature check, with no allocation once warm |
-| `mailo-template` | Handlebars that renders exactly as panmail's raymond does, checked case by case against raymond's own output; panmail's `.Format`/`.In` date helpers on a port of Go's time formatting, parsing and zone database; Go's `text/template` and `html/template` (contextual autoescaping) checked against Go's output; `Renderer`, panmail's `Render` routing and cache |
-| `mailo-url` | URL parsing and printing exactly as Go 1.27's `net/url` does, checked against Go's output. `no_std` |
+| `mailo-template` | mailo's own template engines: Handlebars, and the template language of Go's `text/template` and `html/template` (escaping each value for its place in the page) with custom functions; the output is checked case by case against what panmail renders today. Also dates by Go layout with a zone database, panmail's `.Format`/`.In` helpers, and `Renderer`, panmail's `Render` routing and cache |
+| `mailo-url` | mailo's own URL parser (RFC 3986) and printer. It accepts and prints what Go 1.27's `net/url` does, checked against Go's output. `no_std` |
 | `mailo-html` | Outlook-compatible HTML as gsmail's `outlook` package builds it (the conversion panmail runs on every HTML body, plus the MSO builders) and gsmail's `IsHTML`, checked against gsmail's output. `no_std` |
 | `mailo-send` | What sits above a transport: one `Sender` trait for SMTP and the provider APIs, the shared retry loop, a suppression list that learns from bounces and complaints, RFC 8058 one-click unsubscribe, and a background worker with a bounded queue |
 | `mailo-health` | Looks up a sending domain's MX, SPF, DKIM and DMARC records and says what is wrong with them |
