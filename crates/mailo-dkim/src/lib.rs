@@ -113,13 +113,18 @@ fn split(msg: &[u8]) -> Option<(&[u8], &[u8])> {
     if msg.starts_with(b"\n") {
         return Some((&[], msg.get(1..).unwrap_or_default()));
     }
-    let i = mailo_codec::find(b"\n\r\n", msg).map(|i| (i + 1, i + 3));
-    let j = mailo_codec::find(b"\n\n", msg).map(|i| (i + 1, i + 2));
-    match (i, j) {
-        (Some(a), Some(b)) => Some(if a.0 < b.0 { a } else { b }),
-        (a, b) => a.or(b),
+    // Line by line, so the scan ends with the header block.
+    let mut pos = 0;
+    loop {
+        let lf = pos + mailo_codec::find_byte(b'\n', msg.get(pos..)?)?;
+        pos = lf + 1;
+        let body = match msg.get(pos..)? {
+            [b'\n', ..] => pos + 1,
+            [b'\r', b'\n', ..] => pos + 2,
+            _ => continue,
+        };
+        return Some((msg.get(..pos)?, msg.get(body..)?));
     }
-    .map(|(h, b)| (msg.get(..h).unwrap_or_default(), msg.get(b..).unwrap_or_default()))
 }
 
 /// Record the (start, end) of every field in a header block; `end`

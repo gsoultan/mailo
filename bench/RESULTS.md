@@ -2,7 +2,7 @@
 
 Machine: Intel Xeon @ 2.10 GHz, 4 vCPU (shared cloud VM, same class as
 gsmail's `audit/bench-latest.txt`). Rust 1.100.1, `lto = "fat"`,
-`codegen-units = 1`. Go 1.24.7. gsmail and mailo were run back to back.
+`codegen-units = 1`. Go 1.27.5. gsmail and mailo were run back to back.
 
 Method:
 
@@ -22,62 +22,102 @@ header value here`.
 
 ## mailo vs gsmail
 
-"Speed-up" is gsmail time ÷ mailo time. The target in `requirements.md` is 20x.
-Both sides were re-run back to back for this table (the VM was faster this
-session than in the earlier one, for both).
+"Speed-up" is gsmail time ÷ mailo time, both re-run back to back on Go 1.27.5
+and Rust 1.100.1 (25 Dec 2026). The target is 50x per operation. This table is
+for a CPU with AVX-512 VBMI; [other CPUs](#cpus-without-avx-512-vbmi) are
+below.
 
 | Benchmark | gsmail (Go) | allocs | mailo | allocs | Speed-up |
 |---|---:|---:|---:|---:|---:|
-| RenderMessage, 4 KB (new buffer per message) | 22,513 ns | 30 | 1,204 ns | 1 | **18.7x** |
-| WithMessage, 4 KB (reused buffer) | 14,862 ns | 27 | 1,123 ns | 0 | **13.2x** |
-| Header scaling, 0 headers | 12,804 ns | 27 | 570 ns | 0 | **22.5x** |
-| Header scaling, 4 headers | 14,432 ns | 32 | 841 ns | 0 | **17.2x** |
-| Header scaling, 8 headers | 15,183 ns | 36 | 969 ns | 0 | **15.7x** |
-| Header scaling, 16 headers | 18,557 ns | 44 | 970 ns | 0 | **19.1x** |
-| Header scaling, 32 headers | 21,553 ns | 60 | 1,311 ns | 0 | **16.4x** |
-| Header scaling, 64 headers | 33,753 ns | 92 | 2,091 ns | 0 | **16.1x** |
-| Body scaling, 1 KB | 12,906 ns | 32 | 668 ns | 0 | **19.3x** |
-| Body scaling, 16 KB | 23,598 ns | 32 | 2,212 ns | 0 | **10.7x** |
-| Body scaling, 256 KB | 402,072 ns | 35 | 39,906 ns | 0 | **10.1x** |
-| Render, 4 threads (per message) | 4,107 ns | 32 | 360 ns | 0 | **11.4x** |
-| FormatAddresses (3 addresses) | 2,510 ns | 40 | 290 ns | 0 | **8.7x** |
-| Base64 MIME, 64 KB | 95,233 ns | 4 | 9,633 ns | 0 | **9.9x** |
-| ParseRawEmail (simple) | 5,511 ns | 33 | 410 ns | 0 | **13.4x** |
-| ParseRawEmail (multipart, 2 attachments) | 24,292 ns | 96 | 1,381 ns | 0 | **17.6x** |
-| DKIM sign, 100 KB, RSA-2048 | 2,144,962 ns | 198 | 358,962 ns | 1 | **6.0x** |
-| DKIM sign, 100 KB, Ed25519 (vs gsmail RSA) | 2,144,962 ns | 198 | 111,136 ns | 1 | **19.3x** |
+| RenderMessage, 4 KB (new buffer per message) | 17,404 ns | 30 | 320 ns | 1 | **54x** |
+| WithMessage, 4 KB (reused buffer) | 13,412 ns | 27 | 262 ns | 0 | **51x** |
+| Header scaling, 0 headers | 11,320 ns | 27 | 183 ns | 0 | **62x** |
+| Header scaling, 4 headers | 12,667 ns | 32 | 190 ns | 0 | **67x** |
+| Header scaling, 8 headers | 13,965 ns | 36 | 215 ns | 0 | **65x** |
+| Header scaling, 16 headers | 16,287 ns | 44 | 251 ns | 0 | **65x** |
+| Header scaling, 32 headers | 20,613 ns | 60 | 314 ns | 0 | **66x** |
+| Header scaling, 64 headers | 30,114 ns | 92 | 458 ns | 0 | **66x** |
+| Body scaling, 1 KB | 12,176 ns | 32 | 208 ns | 0 | **59x** |
+| FormatAddresses (3 addresses) | 2,338 ns | 40 | 43 ns | 0 | **54x** |
+| ParseRawEmail (simple) | 5,238 ns | 33 | 107 ns | 0 | 49x |
+| ParseRawEmail (multipart, 2 attachments) | 20,356 ns | 96 | 441 ns | 0 | 46x |
+| Render, 4 threads (per message) | 4,215 ns | 32 | 96 ns | 0 | 44x |
+| Body scaling, 16 KB | 24,105 ns | 32 | 601 ns | 0 | 40x |
+| Body scaling, 256 KB | 370,303 ns | 35 | 10,745 ns | 0 | 34x |
+| Base64 MIME, 64 KB | 87,106 ns | 4 | 2,577 ns | 0 | 34x |
+| DKIM sign, 100 KB, RSA-2048 | 2,034,629 ns | 197 | 400,701 ns | 1 | 5.1x |
+| DKIM sign, 100 KB, Ed25519 (vs gsmail RSA) | 2,034,629 ns | 197 | 85,975 ns | 1 | 24x |
 
 gsmail has no Ed25519 DKIM, so the last row compares mailo's Ed25519
 signature with gsmail's RSA one: the speed-up a user gets by switching key
 type, not a like-for-like comparison.
 
-Memory per operation: gsmail WithMessage uses 568 to 3,257 B. mailo uses
-0 B once its buffers are warm.
+The two allocations left are the `Vec` handed to the caller in the "new
+buffer" row, and one inside aws-lc-rs's signing call.
 
-Two allocations remain:
+### Why some rows stop short of 50x
 
-- **"New buffer per message".** The single allocation is the `Vec` handed
-  back to the caller.
-- **DKIM.** The single allocation happens inside aws-lc-rs's signing call.
+`cargo run --release` also times what those rows cannot go below:
 
-A 256 KB render costs gsmail 373 KB of garbage per message. mailo writes into
-the caller's buffer.
+| Floor | Time | Best possible speed-up |
+|---|---:|---:|
+| One RSA-2048 signature (aws-lc) | 330,203 ns | 6.2x |
+| SHA-256 of the 100 KB message (aws-lc) | 61,563 ns | 33x |
+| `memcpy` of a 256 KB body's 359 KB of output | 8,067 ns | 46x |
+| `memcpy` of a 64 KB body's 90 KB of output | 2,031 ns | 43x |
+
+- **DKIM** is 98% crypto for RSA: 330 µs of signature and 62 µs of SHA-256
+  out of 401 µs. Even with a free signature, hashing alone caps it at 33x.
+- **Large bodies.** Encoding to base64 now takes 1.3x as long as copying the
+  finished text with `memcpy`, and that copy alone would miss 50x.
+- **Parsing** and the **4-thread** row have no such floor. They are 2% to 14%
+  from the target.
+
+### CPUs without AVX-512 VBMI
+
+The AVX-512 code needs an Intel Ice Lake or AMD Zen 4 (or later) CPU and Rust
+1.89. Everything else uses AVX2 or portable code. Measured on the same
+machine with that code only (Rust 1.85, which leaves the AVX-512 code out;
+best of two runs), against the gsmail times above:
+
+| Benchmark | mailo | Speed-up |
+|---|---:|---:|
+| WithMessage, 4 KB | 829 ns | 16x |
+| Header scaling, 0 to 64 headers | 514 to 1,700 ns | 18x to 22x |
+| Body scaling, 16 KB / 256 KB | 2,340 / 30,597 ns | 10x / 12x |
+| FormatAddresses | 161 ns | 15x |
+| Base64 MIME, 64 KB | 7,553 ns | 12x |
+| ParseRawEmail, simple / multipart | 337 / 976 ns | 16x / 21x |
+| DKIM RSA-2048 / Ed25519 | 404,955 / 87,274 ns | 5.0x / 23x |
 
 ### What changed in this round
 
 | Case | Before | Now | Change |
 |---|---:|---:|---|
-| Base64 MIME, 64 KB | 17.5 µs | 9.6 µs | AVX2 (SSSE3, NEON) encoder. Unwrapped base64 of 64 KB takes 6.6 µs, of which 1.7 µs is zero-filling the output. MIME output is encoded 16 lines at a time, then laid out as lines with fixed-size copies. |
-| Body scaling, 256 KB | 56.5 µs | 39.9 µs | Same encoder. |
-| Render, 4 KB | 1.67 µs | 1.12 µs | Same encoder, plus a faster VM this session. |
+| Base64 MIME, 64 KB | 8,970 ns | 2,577 ns | Four finished lines per step, CRLFs included, written once into the output's spare room. No zero-fill, no second copy. |
+| Render, 64 headers | 2,566 ns | 458 ns | A custom header is checked and copied in one pass. |
+| Render, 0 headers | 734 ns | 183 ns | Addresses are read from bit masks, one bit per character class, instead of byte loops. |
+| FormatAddresses | 302 ns | 43 ns | Same. |
+| Parse, simple / multipart | 488 / 1,389 ns | 107 / 441 ns | One pass over the header block, 64 bytes at a time, collects every field. |
+| DKIM Ed25519, 100 KB | 140 µs | 86 µs | A body that is already canonical is recognised by a vectorised check and hashed in one call. |
 
-The vector code is one module, `mailo-codec/src/simd.rs`: the only
-`unsafe` in mailo. Every block in it either calls a `#[target_feature]`
-function after a run-time CPU check, or loads/stores through a slice whose
-length was checked just before. Its tests compare every path (AVX2, SSSE3,
-NEON, scalar) with an independent scalar encoder on every length from 0 to
-300, all byte values, random data and every output-buffer size edge. All
-other crates still `forbid(unsafe_code)`.
+"Before" is mailo's `main` measured on the same machine the same day.
+
+### Safety
+
+All `unsafe` is in `mailo-codec`, in three modules: `simd.rs`,
+`mime_lines.rs` and `scan.rs`. Each block calls a `#[target_feature]`
+function after a run-time CPU check, loads or stores inside a slice or
+fixed-size array whose length is known, or sets a vector's length over bytes
+just written. Every other crate still has `forbid(unsafe_code)`.
+
+- Tests compare each vector path with a byte-by-byte version on random input
+  at every length around the block sizes.
+- The tests of the codec, address, MIME and DKIM crates pass under
+  AddressSanitizer.
+- 2.5 million random messages gave the same parse, render and DKIM output as
+  mailo before this round, with the AVX-512 code and with the fallback.
+- The mutation fuzzer ran 1,000,000 iterations with no panics.
 
 ## mailo vs Rust mail crates
 
@@ -86,41 +126,24 @@ can't run without Tokio.
 
 | Benchmark | mailo | lettre 0.11 | mail-builder 2.0 | mail-parser 1.0 | mail-auth 0.17 |
 |---|---:|---:|---:|---:|---:|
-| Render 4 KB | **1,123 ns**, 0 allocs | 8,732 ns, 118 | 2,706 ns, 6 | | |
-| Render, 64 headers | **2,091 ns**, 0 | 25,330 ns, 314 | 3,631 ns, 11 | | |
-| Render, 1 KB body | **668 ns**, 0 | 8,473 ns, 131 | 1,117 ns, 7 | | |
-| Render, 16 KB body | **2,212 ns**, 0 | 27,338 ns, 131 | 5,957 ns, 7 | | |
-| Render, 256 KB body | **39,906 ns**, 0 | 433,312 ns, 131 | 84,936 ns, 7 | | |
-| Parse, simple | 410 ns, 0 | | | **321 ns**, 2 | |
-| Parse, multipart | **1,381 ns**, 0 | | | 1,830 ns, 9 | |
-| DKIM RSA-2048, 100 KB | **358,962 ns**, 1 | 1,270,938 ns, 380 | | | 445,341 ns, 17 |
-| DKIM Ed25519, 100 KB | **111,136 ns**, 1 | | | | 157,548 ns, 15 |
+| Render 4 KB | **262 ns**, 0 allocs | 10,712 ns, 118 | 2,565 ns, 6 | | |
+| Render, 64 headers | **458 ns**, 0 | 29,539 ns, 314 | 4,467 ns, 11 | | |
+| Render, 1 KB body | **208 ns**, 0 | 8,562 ns, 131 | 1,309 ns, 7 | | |
+| Render, 16 KB body | **601 ns**, 0 | 27,620 ns, 131 | 7,595 ns, 7 | | |
+| Render, 256 KB body | **10,745 ns**, 0 | 396,779 ns, 131 | 103,172 ns, 7 | | |
+| Parse, simple | **107 ns**, 0 | | | 408 ns, 2 | |
+| Parse, multipart | **441 ns**, 0 | | | 1,817 ns, 9 | |
+| DKIM RSA-2048, 100 KB | **400,701 ns**, 1 | 1,427,440 ns, 354 | | | 504,940 ns, 17 |
+| DKIM Ed25519, 100 KB | **85,975 ns**, 1 | | | | 186,817 ns, 15 |
 
-mailo is the fastest in every row except simple parse. There, mail-parser
-leads because it parses lazily: it only touches the fields that are read.
-mailo decodes every field and attachment up front.
+mailo is the fastest in every row. mail-parser parses lazily, touching only
+the fields that are read; mailo decodes every field and attachment up front.
 
 - **mail-builder** picks quoted-printable for an ASCII body, which is almost
   a copy for `xxxx…`. mailo still beats it while writing base64, which is
   33% more bytes.
 - **lettre** builds and formats a `Message` per send. Its DKIM uses the
   RustCrypto `rsa` crate, not aws-lc.
-
-## Where the 20x target stands
-
-Reached or within 10%: header scaling with 0 headers (22.5x), 1 KB body
-(19.3x), 16 headers (19.1x), new-buffer render (18.7x), and Ed25519 DKIM
-against gsmail's RSA (19.3x). Most other render and parse cases sit at 13x
-to 18x. What still falls short, and why:
-
-1. **Large bodies** (10x). Base64 is now vectorised; what remains is memory
-   traffic (zero-fill, copying the body). AVX-512 VBMI would roughly halve
-   the encode, but its intrinsics need Rust 1.89, above the 1.85 minimum.
-2. **RSA DKIM** (6x). About 250 µs of the 359 µs is the RSA-2048
-   private-key operation inside aws-lc. No library can make that 20x
-   faster; Ed25519 keys can (19.3x).
-3. **Addresses** (8.7x) and **reused-buffer render** (13.2x): gsmail is
-   already cheap here and each case is a few hundred nanoseconds.
 
 ## Email API senders (mailo-providers) vs gsmail
 
@@ -147,7 +170,6 @@ is the limit, not the client.
 - `cargo clippy --workspace --all-targets` is clean with `unwrap_used`,
   `expect_used`, `panic` and `indexing_slicing` denied. `cargo fmt --check`
   and `cargo doc` with `-D warnings` are clean too.
-- The mutation fuzzer ran 300,000 iterations with no panics.
 - A new test checks the 8-byte SWAR scan against a byte-by-byte check on
   80,000 random inputs.
 - Interop (`bench/tests/interop.rs`):

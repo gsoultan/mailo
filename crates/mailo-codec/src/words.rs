@@ -178,7 +178,17 @@ fn parse_word(s: &[u8]) -> Option<(&[u8], u8, &[u8], usize)> {
 /// between two adjacent encoded-words is dropped (RFC 2047 §6.2). Unknown
 /// charsets and malformed words are kept as written. `scratch` is reused
 /// between calls.
+#[inline]
 pub fn decode_header(raw: &[u8], out: &mut Vec<u8>, scratch: &mut Vec<u8>) {
+    // One line of printable ASCII with no `=` decodes to itself, bar
+    // trailing spaces, which are dropped.
+    if raw.last() != Some(&b' ') && crate::append_plain(raw, out) {
+        return;
+    }
+    decode_any(raw, out, scratch);
+}
+
+fn decode_any(raw: &[u8], out: &mut Vec<u8>, scratch: &mut Vec<u8>) {
     let mut i = 0usize;
     let mut pending_ws: (usize, usize) = (0, 0);
     let mut last_was_word = false;
@@ -261,6 +271,16 @@ mod tests {
         assert_eq!(dec("plain\r\n text"), "plain text");
         assert_eq!(dec("=?unknown?q?x?= y"), "=?unknown?q?x?= y");
         assert_eq!(dec("=?utf-8?q?bad=Z?="), "=?utf-8?q?bad=Z?=");
+    }
+
+    #[test]
+    fn plain_values_decode_the_same_both_ways() {
+        for s in ["", " ", "a", " a", "a ", "  a  b  ", "plain text: here", "a=b", "tab\there", "x\r\n y"] {
+            let (mut a, mut b, mut t) = (Vec::new(), Vec::new(), Vec::new());
+            decode_header(s.as_bytes(), &mut a, &mut t);
+            decode_any(s.as_bytes(), &mut b, &mut t);
+            assert_eq!(a, b, "{s:?}");
+        }
     }
 
     #[test]

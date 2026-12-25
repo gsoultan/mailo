@@ -286,7 +286,7 @@ fn main() {
             case: "64 KB".into(),
             lib: "mailo",
             r: res,
-            note: "AVX2 here; SSSE3 or NEON elsewhere",
+            note: "AVX-512 VBMI here; AVX2, SSSE3 or NEON elsewhere",
         });
     }
 
@@ -431,6 +431,34 @@ fn main() {
             black_box(out2.len());
         });
         rows.push(Row { group: "DKIM sign, 100 KB", case: "Ed25519".into(), lib: "mail-auth 0.17", r: res, note: "" });
+    }
+
+    // What the hardware and the crypto library need at the very least, so
+    // the rows above can be read against it.
+    {
+        let src = vec![b'x'; 360_000];
+        let mut dst = vec![0u8; 360_000];
+        for (case, body) in
+            [("copy the output of a 64 KB encode", 64 << 10), ("copy a rendered 256 KB body", 256 << 10)]
+        {
+            let n = codec::base64_mime_len(body);
+            let res = bench(|| {
+                dst[..n].copy_from_slice(black_box(&src[..n]));
+                black_box(&dst);
+            });
+            rows.push(Row { group: "Floor", case: case.into(), lib: "memcpy", r: res, note: "" });
+        }
+        use aws_lc_rs::{digest, signature as sig};
+        let res = bench(|| {
+            black_box(digest::digest(&digest::SHA256, black_box(&raw)));
+        });
+        rows.push(Row { group: "Floor", case: "SHA-256 of 100 KB".into(), lib: "aws-lc", r: res, note: "" });
+        let hash = digest::digest(&digest::SHA256, &raw);
+        let mut out = vec![0u8; 256];
+        let res = bench(|| {
+            rsa.sign_digest(&sig::RSA_PKCS1_SHA256, black_box(&hash), &mut out).unwrap();
+        });
+        rows.push(Row { group: "Floor", case: "one RSA-2048 signature".into(), lib: "aws-lc", r: res, note: "" });
     }
 
     for r in &rows {
