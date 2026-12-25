@@ -78,17 +78,22 @@ buffer" row, and one inside aws-lc-rs's signing call.
 The AVX-512 code needs an Intel Ice Lake or AMD Zen 4 (or later) CPU and Rust
 1.89. Everything else uses AVX2 or portable code. Measured on the same
 machine with that code only (Rust 1.85, which leaves the AVX-512 code out;
-best of two runs), against the gsmail times above:
+best of four runs), against the gsmail times above. "Before" is the same build
+without the AVX2 scanners in `scan.rs`:
 
-| Benchmark | mailo | Speed-up |
-|---|---:|---:|
-| WithMessage, 4 KB | 829 ns | 16x |
-| Header scaling, 0 to 64 headers | 514 to 1,700 ns | 18x to 22x |
-| Body scaling, 16 KB / 256 KB | 2,340 / 30,597 ns | 10x / 12x |
-| FormatAddresses | 161 ns | 15x |
-| Base64 MIME, 64 KB | 7,553 ns | 12x |
-| ParseRawEmail, simple / multipart | 337 / 976 ns | 16x / 21x |
-| DKIM RSA-2048 / Ed25519 | 404,955 / 87,274 ns | 5.0x / 23x |
+| Benchmark | Before | mailo | Speed-up |
+|---|---:|---:|---:|
+| WithMessage, 4 KB | 829 ns | 650 ns | 21x |
+| Header scaling, 0 to 64 headers | 514 to 1,700 ns | 312 to 714 ns | 36x to 42x |
+| Body scaling, 16 KB / 256 KB | 2,340 / 30,597 ns | 1,973 / 30,247 ns | 12x / 12x |
+| FormatAddresses | 161 ns | 49 ns | 48x |
+| Base64 MIME, 64 KB | 7,553 ns | 7,538 ns | 12x |
+| ParseRawEmail, simple / multipart | 337 / 976 ns | 132 / 513 ns | 40x / 40x |
+
+DKIM does not depend on this code: RSA-2048 took 349,000 to 405,000 ns from
+run to run (5.0x to 5.8x), and Ed25519 87,000 ns (23x). Large bodies are
+limited by the AVX2 base64 encoder, which takes 24 input bytes per vector and
+works line by line; the AVX-512 one writes four lines (228 bytes) per step.
 
 ### What changed in this round
 
@@ -117,6 +122,8 @@ just written. Every other crate still has `forbid(unsafe_code)`.
   AddressSanitizer.
 - 2.5 million random messages gave the same parse, render and DKIM output as
   mailo before this round, with the AVX-512 code and with the fallback.
+  After the AVX2 scanners were added, 1.3 million more did, 0.8 million of
+  them on the AVX2 path.
 - The mutation fuzzer ran 1,000,000 iterations with no panics.
 
 ## mailo vs Rust mail crates

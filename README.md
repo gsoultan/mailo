@@ -119,9 +119,10 @@ let raw = r.render(&Email {
 See [bench/RESULTS.md](bench/RESULTS.md). On a CPU with AVX-512
 VBMI, mailo renders small and medium messages 51x to 67x faster than gsmail,
 parses 46x to 49x faster and encodes large bodies 34x to 40x faster, with
-zero allocations per message. Older CPUs see 10x to 22x. RSA DKIM signing is
-5x faster, limited by the signature itself. It is also faster than
-lettre, mail-builder and mail-auth in every case measured.
+zero allocations per message. On CPUs with only AVX2, 1 KB messages, parsing
+and addresses are 36x to 48x faster, 4 KB messages 21x and large bodies 12x.
+RSA DKIM signing is 5x faster, limited by the signature itself. It is also
+faster than lettre, mail-builder and mail-auth in every case measured.
 
 ## Checks
 
