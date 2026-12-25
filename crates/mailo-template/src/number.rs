@@ -148,6 +148,39 @@ fn write_with(f: f64, out: &mut Vec<u8>, finite: impl FnOnce(&Decimal, &mut Vec<
     finite(&Decimal::shortest(f), out);
 }
 
+/// Write a finite number, without its sign, with so many digits after the
+/// point.
+pub(crate) fn write_fixed(f: f64, digits: usize, out: &mut Vec<u8>) {
+    let bits = f.abs().to_bits();
+    let (exponent, fraction) = ((bits >> 52) as u32, bits & ((1 << 52) - 1));
+    // Most are a whole number of 2^-shift, few enough that the digits that
+    // are wanted can be had with one multiplication.
+    let shift = 1075u32.wrapping_sub(exponent);
+    let ten = 10u64.checked_pow(digits as u32).filter(|_| digits < 20);
+    let (Some(ten), 1..=120, true) = (ten, shift, exponent > 0) else {
+        let _ = write!(Text(out), "{:.*}", digits, f.abs());
+        return;
+    };
+    // At most 2^53 * 10^19, which fits.
+    let scaled = u128::from(fraction | 1 << 52) * u128::from(ten);
+    let (whole, rest, half) = (scaled >> shift, scaled & ((1 << shift) - 1), 1 << (shift - 1));
+    // To the nearest, and to the even one of two that are as near.
+    let rounded = whole + u128::from(rest > half || (rest == half && whole & 1 == 1));
+    let ten = u128::from(ten);
+    // Both fit, the first as numbers of this size are below 2^53.
+    write_unsigned((rounded / ten) as u64, out);
+    if digits > 0 {
+        out.push(b'.');
+        let start = out.len();
+        out.resize(start + digits, b'0');
+        let mut left = (rounded % ten) as u64;
+        for place in out.iter_mut().skip(start).rev() {
+            *place = b'0' + (left % 10) as u8;
+            left /= 10;
+        }
+    }
+}
+
 pub(crate) fn write_int(n: i64, out: &mut Vec<u8>) {
     if n < 0 {
         out.push(b'-');
@@ -172,6 +205,30 @@ fn write_unsigned(mut n: u64, out: &mut Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_digits_are_those_of_the_standard_library() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut out = Vec::new();
+        for index in 0..400_000u64 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let f = match index % 4 {
+                0 => (seed % 100_000_000) as f64 / 100.0,
+                1 => (seed % 1_000_000) as f64 / 64.0,
+                2 => f64::from_bits(seed & !(0x7ff << 52) | (900 + seed % 200) << 52),
+                _ => f64::from_bits(seed),
+            };
+            if !f.is_finite() {
+                continue;
+            }
+            let digits = (seed >> 40) as usize % 23;
+            out.clear();
+            write_fixed(f, digits, &mut out);
+            assert_eq!(String::from_utf8_lossy(&out), format!("{:.*}", digits, f.abs()), "{f:?} {digits}");
+        }
+    }
 
     #[test]
     fn floats() {

@@ -5,7 +5,7 @@ use core::fmt::Write as _;
 use super::text::{quote, write_escaped, write_quoted};
 use super::value::{Shape, month_name, sort_members, weekday_name};
 use crate::Data;
-use crate::number::{Decimal, Text, not_finite, write_exponent, write_int};
+use crate::number::{Decimal, Text, not_finite, write_exponent, write_fixed, write_int};
 
 /// Widths and precisions stop growing here, and values from arguments must
 /// not be beyond.
@@ -472,7 +472,7 @@ impl Printer {
             'e' | 'E' => write_scientific(float, flags.precision.unwrap_or(6), &mut self.out),
             'f' | 'F' => {
                 let digits = flags.precision.unwrap_or(6);
-                let _ = write!(Text(&mut self.out), "{:.*}", digits.min(MAX_DIGITS), float.abs());
+                write_fixed(float, digits.min(MAX_DIGITS), &mut self.out);
                 self.out.resize(self.out.len() + digits.saturating_sub(MAX_DIGITS), b'0');
             }
             _ => write_general(float, flags.precision, &mut self.out),

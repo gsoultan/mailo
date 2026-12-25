@@ -36,7 +36,26 @@ impl Data {
 }
 
 pub(crate) fn member<'d>(members: &'d [(String, Data)], key: &str) -> Option<&'d Data> {
-    members.iter().find(|(name, _)| name == key).map(|(_, value)| value)
+    member_named(members, key.as_bytes())
+}
+
+pub(crate) fn member_named<'d>(members: &'d [(String, Data)], key: &[u8]) -> Option<&'d Data> {
+    members.iter().find(|(name, _)| same(name.as_bytes(), key)).map(|(_, value)| value)
+}
+
+/// `a == b`, without a call for the names that members usually have.
+#[inline]
+fn same(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    // The first and the last few bytes, which meet or overlap.
+    match a.len() {
+        8..=16 => a.first_chunk::<8>() == b.first_chunk() && a.last_chunk::<8>() == b.last_chunk(),
+        4..=7 => a.first_chunk::<4>() == b.first_chunk() && a.last_chunk::<4>() == b.last_chunk(),
+        1..=3 => a.first() == b.first() && a.get(a.len() / 2) == b.get(b.len() / 2) && a.last() == b.last(),
+        _ => a == b,
+    }
 }
 
 impl From<&str> for Data {

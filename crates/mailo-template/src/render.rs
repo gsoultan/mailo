@@ -132,20 +132,20 @@ impl Renderer {
         let e = self.entry(tpl);
         let h = usize::from(html);
         let mut method_err: Option<String> = None;
-        if contains_method_call(tpl) {
-            let rewrite = e.rewrite.get_or_insert_with(|| rewrite_method_calls(tpl).map(Box::from));
-            if let Some(src) = rewrite {
-                let slot = e.method.get_mut(h).ok_or_else(|| Error::Render(String::new()))?;
-                let parsed = slot.get_or_insert_with(|| parse_go(src, html));
-                match parsed {
-                    Ok(t) => {
-                        return t.execute(data, out, scratch).map_err(|err| match err {
-                            Error::Render(m) => Error::Render(format!("failed to render template: {m}")),
-                            other => other,
-                        });
-                    }
-                    Err(m) => method_err = Some(m.clone()),
+        let rewrite = e.rewrite.get_or_insert_with(|| {
+            if contains_method_call(tpl) { rewrite_method_calls(tpl).map(Box::from) } else { None }
+        });
+        if let Some(src) = rewrite {
+            let slot = e.method.get_mut(h).ok_or_else(|| Error::Render(String::new()))?;
+            let parsed = slot.get_or_insert_with(|| parse_go(src, html));
+            match parsed {
+                Ok(t) => {
+                    return t.execute(data, out, scratch).map_err(|err| match err {
+                        Error::Render(m) => Error::Render(format!("failed to render template: {m}")),
+                        other => other,
+                    });
                 }
+                Err(m) => method_err = Some(m.clone()),
             }
         }
 

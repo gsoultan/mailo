@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::Data;
-use crate::data::member;
+use crate::data::member_named;
 use crate::date::Time;
 
 /// Go's names for the types that data has.
@@ -132,13 +132,12 @@ impl<'a> Value<'a> {
 
     /// A member of an object.
     pub fn member(&self, name: &[u8]) -> Option<Value<'a>> {
-        let name = core::str::from_utf8(name).ok()?;
         match self {
             Value::Element(Data::Object(members)) | Value::Data(Data::Object(members)) => {
-                member(members, name).map(Value::Element)
+                member_named(members, name).map(Value::Element)
             }
             Value::Shared(data) => match &**data {
-                Data::Object(members) => member(members, name).cloned().map(Value::owned),
+                Data::Object(members) => member_named(members, name).cloned().map(Value::owned),
                 _ => None,
             },
             _ => None,

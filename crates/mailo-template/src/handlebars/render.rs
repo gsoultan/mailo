@@ -11,7 +11,7 @@ type Result<T> = core::result::Result<T, Error>;
 /// How much work one render may do: a step is a node, an element looked at,
 /// or a few bytes of output. Bounds nested loops, and the output.
 const MAX_STEPS: u64 = 1 << 24;
-const BYTES_PER_STEP: usize = 16;
+const BYTES_PER_STEP: usize = 4;
 /// Blocks within blocks as they render. More than the parser allows, as a
 /// helper can render the block it stands in once more.
 const MAX_DEPTH: usize = MAX_NESTING + 16;

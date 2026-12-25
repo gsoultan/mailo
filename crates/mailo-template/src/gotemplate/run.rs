@@ -10,6 +10,7 @@ use super::builtins::{Builtin, Made, NULL, shown, time_method};
 use super::printf::Printer;
 use super::value::{Shape, Value, as_data, sort_members, weight};
 use super::{Block, Called, Escapers, NONE, Node, Number, Operand, Program, Span, Term, Variable, escapers, show};
+use crate::data::member_named;
 use crate::Data;
 
 type Result<T> = core::result::Result<T, String>;
@@ -19,7 +20,7 @@ const MAX_CALLS: usize = 100_000;
 /// Nodes, function calls and the like that a render can take.
 const MAX_STEPS: usize = 1 << 24;
 /// This much text copied counts as a step.
-const BYTES_PER_STEP: usize = 16;
+const BYTES_PER_STEP: usize = 4;
 pub(super) const TOO_MUCH: &str = "the template takes too long or prints too much";
 /// More frames than this are not kept for the next render.
 const FRAMES_KEPT: usize = 1_024;
@@ -192,16 +193,24 @@ impl<'a> Run<'a, '_> {
                     continue;
                 }
                 Node::Print { pipe, escapers } => {
-                    self.at = At::Print(*pipe, escapers);
-                    let value = self.commands(*pipe)?;
+                    let value = match self.direct(*pipe) {
+                        Some(data) => Value::Data(data),
+                        None => {
+                            self.at = At::Print(*pipe, escapers);
+                            self.commands(*pipe)?
+                        }
+                    };
                     self.print(&value, escapers)?;
                 }
                 Node::Set(pipe) => {
                     self.pipe(*pipe)?;
                 }
                 Node::If { pipe, no } => {
-                    let value = self.pipe(*pipe)?;
-                    if !value.shape(&self.text).is_true() {
+                    let is_true = match self.direct(*pipe) {
+                        Some(data) => Shape::from(data).is_true(),
+                        None => self.pipe(*pipe)?.shape(&self.text).is_true(),
+                    };
+                    if !is_true {
                         next = *no as usize;
                     }
                 }
@@ -486,7 +495,49 @@ impl<'a> Run<'a, '_> {
         Ok(())
     }
 
+    /// The value of a pipe that is but a path to a part of the data, as most
+    /// are. Whatever else there is to it, [`Run::commands`] knows.
+    #[inline]
+    fn direct(&mut self, index: u32) -> Option<&'a Data> {
+        let program = self.program;
+        let pipe = program.pipes.get(index as usize)?;
+        let [command] = pipe.commands.of(&program.commands) else { return None };
+        let [operand] = command.of(&program.operands) else { return None };
+        if pipe.variables.len() > 0 {
+            return None;
+        }
+        self.steps += 1;
+        self.direct_operand(operand)
+    }
+
+    #[inline]
+    fn direct_operand(&mut self, operand: &'a Operand) -> Option<&'a Data> {
+        let program = self.program;
+        let (value, fields) = match operand.term {
+            Term::Dot => (&self.dot, Span::default()),
+            Term::Field { fields } => (&self.dot, fields),
+            Term::Variable { variable, fields } => {
+                (self.variables.get(self.base.saturating_add(variable.slot as usize))?, fields)
+            }
+            _ => return None,
+        };
+        let (Value::Element(mut data) | Value::Data(mut data)) = *value else { return None };
+        for field in fields.of(&program.fields) {
+            match data {
+                Data::Object(members) if members.len() <= SMALL => {
+                    data = member_named(members, program.bytes(*field))?;
+                }
+                _ => return None,
+            }
+        }
+        self.at = At::Operand(operand);
+        Some(data)
+    }
+
     fn pipe(&mut self, index: u32) -> Result<Value<'a>> {
+        if let Some(data) = self.direct(index) {
+            return Ok(Value::Element(data).settled());
+        }
         self.at = At::Pipe(index);
         self.commands(index)
     }
@@ -579,6 +630,14 @@ impl<'a> Run<'a, '_> {
     }
 
     fn argument(&mut self, operand: &'a Operand) -> Result<Value<'a>> {
+        // Without a field, what the value came from tells its type.
+        if let Term::Field { fields } | Term::Variable { fields, .. } = operand.term {
+            if fields.len() > 0 {
+                if let Some(data) = self.direct_operand(operand) {
+                    return Ok(Value::Element(data));
+                }
+            }
+        }
         self.at = At::Operand(operand);
         let value = self.start(operand)?;
         match operand.term {
@@ -728,15 +787,16 @@ impl<'a> Run<'a, '_> {
         whole: At<'a>,
     ) -> Result<Value<'a>> {
         let given = arguments.len() + usize::from(last.is_some());
-        let name = self.program.name(name);
+        let program = self.program;
         let builtin = match function {
             Called::Builtin(builtin) => builtin,
-            Called::Custom(index) => return self.custom(index, name, arguments, last, whole),
+            Called::Custom(index) => return self.custom(index, program.name(name), arguments, last, whole),
         };
         let arity = builtin.arity();
         if given < arity.least || (given > arity.least && !arity.more) {
             // Go does not count what comes from the pipe then.
             let (least, given) = if arity.more { ("at least ", arguments.len()) } else { ("", given) };
+            let name = program.name(name);
             return self.fail(format!("wrong number of args for {name}: want {least}{} got {given}", arity.least));
         }
         if let Builtin::And | Builtin::Or = builtin {
@@ -780,7 +840,7 @@ impl<'a> Run<'a, '_> {
         match made {
             Ok(Made::Value(value)) => self.settle(value),
             Ok(Made::Printed) => self.printed(),
-            Err(message) => self.fail(format!("error calling {name}: {message}")),
+            Err(message) => self.fail(format!("error calling {}: {message}", program.name(name))),
         }
     }
 
@@ -845,6 +905,9 @@ impl<'a> Run<'a, '_> {
         self.step((self.out.len() - before) / BYTES_PER_STEP)
     }
 }
+
+/// Looking through an object of up to this many members counts as no work.
+const SMALL: usize = 16;
 
 /// Up to so many arguments for a function stay off the heap.
 const FEW: usize = 6;
