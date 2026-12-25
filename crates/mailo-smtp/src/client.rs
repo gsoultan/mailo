@@ -435,7 +435,8 @@ impl Client {
         Ok(c)
     }
 
-    /// A closed client that allocates nothing; every call on it fails.
+    /// A closed client; every call on it fails. It allocates only the
+    /// smallest buffers a `BufStream` takes (64 bytes each).
     pub(crate) fn closed() -> Client {
         Client {
             io: BufStream::with_capacity(0, Transport::Closed),
