@@ -35,6 +35,22 @@ impl<S: Suppressor + ?Sized> Suppressor for Rc<S> {
     }
 }
 
+/// An async function as a [`Suppressor`], for a list in a database:
+/// `SuppressFn(async |address: &str| db.is_suppressed(address).await)`.
+#[derive(Debug, Clone, Copy)]
+pub struct SuppressFn<F>(pub F);
+
+impl<F, E> Suppressor for SuppressFn<F>
+where
+    F: AsyncFn(&str) -> Result<bool, E>,
+    E: StdError + Send + Sync + 'static,
+{
+    type Error = E;
+    async fn suppressed(&self, address: &str) -> Result<bool, E> {
+        (self.0)(address).await
+    }
+}
+
 fn normalize_into(address: &str, out: &mut String) {
     let bare = mailo_addr::parse(address).map_or(address.trim(), |a| a.email);
     out.clear();

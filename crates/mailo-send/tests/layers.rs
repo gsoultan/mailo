@@ -473,3 +473,21 @@ fn suppression_checks_the_envelope() {
         assert_eq!(sent[0].to, ["everyone@example.com"]);
     });
 }
+
+#[test]
+fn a_function_as_suppression_list() {
+    kinetio::block_on(async {
+        let fake = Fake::default();
+        let list = SuppressFn(async |a: &str| match a {
+            "down@example.com" => Err(Down),
+            a => Ok(a.starts_with("bad")),
+        });
+        let mut s = Suppress::new(fake.clone(), list);
+        s.send(&Outgoing::from(mail(&["BAD@example.com", "ok@example.com"], &[]))).await.unwrap();
+        assert_eq!(fake.sent.borrow()[0].to, ["ok@example.com"]);
+        assert!(matches!(
+            s.send(&Outgoing::from(mail(&["down@example.com"], &[]))).await,
+            Err(Error::SuppressionLookup(_))
+        ));
+    });
+}

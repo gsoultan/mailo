@@ -13,6 +13,9 @@
 //!   [`TokenBucket`].
 //! * [`Logged`] and [`CatchPanic`]: a log line per send, and panics turned
 //!   into errors.
+//! * [`Around`]: a layer made of one function.
+//! * [`TokenCache`] and [`OAuth`]: access tokens fetched once and used for
+//!   every new connection until they expire.
 //! * [`Background`]: a bounded queue and workers, with a graceful stop.
 //!
 //! Layers wrap a sender and are senders themselves:
@@ -53,10 +56,12 @@
 //! included.
 #![forbid(unsafe_code)]
 
+mod around;
 mod failover;
 mod limit;
 mod log;
 mod message;
+mod oauth;
 mod retry;
 #[cfg(feature = "smtp")]
 mod smtp;
@@ -68,15 +73,17 @@ use std::error::Error as StdError;
 use std::fmt;
 use std::time::Duration;
 
+pub use around::Around;
 pub use failover::{BoxSender, Failover, Senders};
 pub use limit::{Limiter, RateLimited, TokenBucket};
 pub use log::{CatchPanic, LogEntry, Logged};
 pub use mailo_mime::{Attachment, Email};
 pub use message::{OwnedAttachment, OwnedMessage, View};
+pub use oauth::{OAuth, Token, TokenCache, TokenError, TokenFuture, TokenSource};
 pub use retry::{RetryConfig, Retryable, retry};
 #[cfg(feature = "smtp")]
 pub use smtp::SmtpSender;
-pub use suppress::{Entry, Reason, Suppress, SuppressionList, Suppressor, normalize_address};
+pub use suppress::{Entry, Reason, Suppress, SuppressFn, SuppressionList, Suppressor, normalize_address};
 pub use unsubscribe::{LIST_UNSUBSCRIBE_POST, OneClick, RequireOneClick, TargetError, has_one_click, list_unsubscribe};
 pub use worker::{Background, BackgroundConfig, Queue, QueueError};
 
