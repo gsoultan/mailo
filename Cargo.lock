@@ -229,6 +229,7 @@ name = "mailo-observe"
 version = "0.1.1"
 dependencies = [
  "kinetio",
+ "mailo-receive",
  "mailo-send",
 ]
 
@@ -257,6 +258,18 @@ dependencies = [
  "mailo-mime",
  "mailo-send",
  "mailo-smtp",
+ "mailo-time",
+]
+
+[[package]]
+name = "mailo-receive"
+version = "0.1.1"
+dependencies = [
+ "kinetio",
+ "mailo-imap",
+ "mailo-mime",
+ "mailo-pop3",
+ "mailo-send",
  "mailo-time",
 ]
 
@@ -308,6 +321,7 @@ dependencies = [
  "mailo-mime",
  "mailo-pop3",
  "mailo-providers",
+ "mailo-receive",
  "mailo-send",
  "mailo-smtp",
  "mailo-time",

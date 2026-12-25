@@ -2,9 +2,10 @@
 //!
 //! * [`Observer`]: called when an operation starts and when it ends.
 //!   Implement it to open spans or feed a metrics library.
-//! * [`Observed`]: a [`Sender`] layer that reports to an observer. Put it
-//!   outermost to time retries and see suppressed mail.
-//! * [`receive`]: the same for reading mail, around any future.
+//! * [`Observed`]: a layer around a [`Sender`] or [`Receiver`] that reports
+//!   to an observer. Put it outermost to time retries and see suppressed
+//!   mail.
+//! * [`receive`]: the same around any future that reads mail.
 //! * [`Metrics`]: an observer that keeps counters and histograms itself.
 //!
 //! Observers see counts, sizes and outcomes. They are never given an
@@ -43,6 +44,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use kinetio::sync::CancellationToken;
+use mailo_receive::{Batch, Receiver, Search};
 use mailo_send::{Error, Outgoing, Receipt, Retryable, Sender};
 
 pub use metrics::{Counts, Histogram, Metrics, Snapshot, names};
@@ -74,11 +77,13 @@ pub struct Operation {
     pub bytes: usize,
     /// Number of attachments.
     pub attachments: usize,
+    /// The most messages a receive asked for.
+    pub limit: usize,
 }
 
 impl Operation {
     fn new(kind: Kind, transport: &'static str) -> Operation {
-        Operation { kind, transport, recipients: 0, bytes: 0, attachments: 0 }
+        Operation { kind, transport, recipients: 0, bytes: 0, attachments: 0, limit: 0 }
     }
 }
 
@@ -197,7 +202,9 @@ impl<O: Observer> Drop for Running<'_, O> {
     }
 }
 
-/// A [`Sender`] that reports each send and ping to an [`Observer`].
+/// A [`Sender`] or [`Receiver`] that reports what it does to an
+/// [`Observer`]: each send, receive, search and ping, but not
+/// [`idle`](Receiver::idle), whose duration is that of a wait.
 #[derive(Debug, Clone)]
 pub struct Observed<S, O> {
     inner: S,
@@ -211,7 +218,7 @@ impl<S, O> Observed<S, O> {
         Observed { inner, transport, observer }
     }
 
-    /// The sender inside.
+    /// The sender or receiver inside.
     pub fn into_inner(self) -> S {
         self.inner
     }
@@ -231,6 +238,45 @@ impl<S: Sender, O: Observer> Sender for Observed<S, O> {
     }
 
     async fn ping(&mut self) -> Result<(), Error> {
+        let mut run = Running::start(&self.observer, Operation::new(Kind::Ping, self.transport));
+        let r = self.inner.ping().await;
+        run.outcome.status = Status::of(&r);
+        r
+    }
+}
+
+impl<R, O: Observer> Observed<R, O> {
+    /// Observe reading into `mail`.
+    async fn reading(
+        &mut self,
+        limit: usize,
+        mail: &mut Batch,
+        work: impl AsyncFnOnce(&mut R, &mut Batch) -> Result<(), mailo_receive::Error>,
+    ) -> Result<(), mailo_receive::Error> {
+        let mut op = Operation::new(Kind::Receive, self.transport);
+        op.limit = limit;
+        let mut run = Running::start(&self.observer, op);
+        let r = work(&mut self.inner, mail).await;
+        run.outcome.status = Status::of(&r);
+        run.outcome.messages = if r.is_ok() { mail.len() } else { 0 };
+        r
+    }
+}
+
+impl<R: Receiver, O: Observer> Receiver for Observed<R, O> {
+    async fn receive(&mut self, limit: usize, mail: &mut Batch) -> Result<(), mailo_receive::Error> {
+        self.reading(limit, mail, async |r, mail| r.receive(limit, mail).await).await
+    }
+
+    async fn search(&mut self, what: &Search<'_>, limit: usize, mail: &mut Batch) -> Result<(), mailo_receive::Error> {
+        self.reading(limit, mail, async |r, mail| r.search(what, limit, mail).await).await
+    }
+
+    async fn idle(&mut self, stop: &CancellationToken, mail: &mut Batch) -> Result<(), mailo_receive::Error> {
+        self.inner.idle(stop, mail).await
+    }
+
+    async fn ping(&mut self) -> Result<(), mailo_receive::Error> {
         let mut run = Running::start(&self.observer, Operation::new(Kind::Ping, self.transport));
         let r = self.inner.ping().await;
         run.outcome.status = Status::of(&r);

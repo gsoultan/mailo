@@ -854,6 +854,16 @@ impl Client {
     }
 
     async fn login(&mut self, cred: &Credentials) -> Result<(), Error> {
+        // These would end a field of the SASL message early.
+        let clean = match cred {
+            Credentials::Password { user, pass } => !user.contains('\0') && !pass.contains('\0'),
+            Credentials::XOAuth2 { user, token } | Credentials::OAuthBearer { user, token } => {
+                !user.chars().chain(token.chars()).any(char::is_control)
+            }
+        };
+        if !clean {
+            return Err(Error::Unsupported("control characters in credentials"));
+        }
         // Whatever the server says with its OK replaces what it said before.
         self.st.caps_seen = false;
         let r = match cred {

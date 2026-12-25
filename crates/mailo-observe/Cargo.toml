@@ -11,10 +11,9 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-mailo-send.workspace = true
-
-[dev-dependencies]
 kinetio.workspace = true
+mailo-receive.workspace = true
+mailo-send.workspace = true
 
 [lints]
 workspace = true

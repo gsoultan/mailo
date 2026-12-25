@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use mailo_send::{Email, Outgoing, Reason, RequireOneClick, Sender, SmtpSender, Suppress, SuppressionList};
+use mailo_send::*;
 use mailo_smtp::{Config, Pool, PoolConfig, Security};
 
 struct Counting;
@@ -41,6 +41,17 @@ unsafe impl GlobalAlloc for Counting {
 static A: Counting = Counting;
 
 const ROUNDS: usize = 200;
+
+/// Never reached.
+struct NoSender;
+impl Sender for NoSender {
+    async fn send(&mut self, _: &Outgoing<'_>) -> Result<Receipt, Error> {
+        Err(Error::NoRecipients)
+    }
+    async fn ping(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+}
 
 #[test]
 fn layers_and_sender_allocate_nothing_after_warm_up() {
@@ -83,7 +94,10 @@ fn layers_and_sender_allocate_nothing_after_warm_up() {
         let list = SuppressionList::new();
         list.add("gone@example.com", Reason::HardBounce);
         let smtp = SmtpSender::new(Pool::new(cfg, PoolConfig { max_messages: u32::MAX, ..PoolConfig::default() }));
-        let mut s = RequireOneClick::new(Suppress::new(smtp, Arc::new(list)));
+        let failover = Failover::new((CatchPanic::new(smtp), NoSender));
+        let limited = RateLimited::new(failover, TokenBucket::per_second(1_000_000, 10));
+        let logged = Logged::new(limited, |e: &LogEntry<'_>| assert!(matches!(e.result, Some(Ok(_)))));
+        let mut s = RequireOneClick::new(Suppress::new(logged, Arc::new(list)));
         let message = Outgoing {
             email: Email {
                 from: "Me <me@example.com>",
