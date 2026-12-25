@@ -1,6 +1,6 @@
 [package]
 name = "mailo-send"
-description = "The layer above mailo's transports: one Sender trait, shared retries with jittered backoff, a suppression list, RFC 8058 one-click unsubscribe and a background worker, on kinetio."
+description = "The layer above mailo's transports: one Sender trait, shared retries with jittered backoff, failover, rate limiting, OAuth token caching, a suppression list, RFC 8058 one-click unsubscribe and a background worker, on kinetio."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

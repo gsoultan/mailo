@@ -129,7 +129,9 @@ fn refuses_injection() {
     let atts = [Attachment { content_type: "text/html\"; x", ..Attachment::default() }];
     assert_eq!(r.render(&Email { attachments: &atts, ..base }).err(), Some(RenderError::InvalidContentType));
     // Invalid To entries are skipped, not fatal (gsmail behaviour).
-    let ok = r.render(&Email { to: &["bad\r\n", "\"x\r\nBcc: x@y.z\" <b@example.com>", "good@example.com"], ..base }).map(<[u8]>::to_vec);
+    let ok = r
+        .render(&Email { to: &["bad\r\n", "\"x\r\nBcc: x@y.z\" <b@example.com>", "good@example.com"], ..base })
+        .map(<[u8]>::to_vec);
     assert!(ok.is_ok_and(|v| String::from_utf8_lossy(&v).contains("To: good@example.com\r\n")));
 }
 

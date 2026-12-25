@@ -53,6 +53,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 To send many messages, keep a `mailo::smtp::Pool` per core instead of
 connecting each time.
 
+To read mail, use one `Receiver` for IMAP and POP3:
+
+```rust
+use mailo::receive::{Batch, ImapReceiver, Receiver, Search, imap};
+
+let mut cfg = imap::Config::new("imap.example.com", 993);
+cfg.credentials = Some(imap::Credentials::Password { user, pass });
+let mut inbox = ImapReceiver::new(cfg);
+let mut mail = Batch::new();
+
+inbox.search(&Search { unseen: true, ..Search::default() }, 20, &mut mail).await?;
+for m in mail.iter() {
+    match m.content() {
+        Ok(c) => println!("{}: {}", c.from(), c.subject()),
+        Err(why) => println!("message {} was not read: {why}", m.uid),
+    }
+}
+let done = mail.uids().collect::<Vec<_>>();
+inbox.mark_seen(done).await?; // reading alone does not mark a message as read
+```
+
+TLS versions, cipher suites, private roots and the like are set on the
+rustls configuration, which every client takes in its `tls` field:
+
+```rust
+let rustls = rustls::ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+cfg.tls = Some(kinetio_http_tls::ClientConfig::from_rustls(rustls));
+```
+
 | Crate | What it does |
 |---|---|
 | `mailo-codec` | Base64 (plain and MIME-wrapped), quoted-printable, hex, RFC 2047 encoded words. `no_std` |
@@ -71,13 +102,15 @@ connecting each time.
 | `mailo-template` | Handlebars that renders exactly as panmail's raymond does, checked case by case against raymond's own output; panmail's `.Format`/`.In` date helpers on a port of Go's time formatting, parsing and zone database; Go's `text/template` and `html/template` (contextual autoescaping) checked against Go's output; `Renderer`, panmail's `Render` routing and cache |
 | `mailo-url` | URL parsing and printing exactly as Go 1.27's `net/url` does, checked against Go's output. `no_std` |
 | `mailo-html` | Outlook-compatible HTML as gsmail's `outlook` package builds it (the conversion panmail runs on every HTML body, plus the MSO builders) and gsmail's `IsHTML`, checked against gsmail's output. `no_std` |
-| `mailo-send` | What sits above a transport: one `Sender` trait for SMTP and the provider APIs, the shared retry loop, a suppression list that learns from bounces and complaints, RFC 8058 one-click unsubscribe, and a background worker with a bounded queue |
-| `mailo-health` | Looks up a sending domain's MX, SPF, DKIM and DMARC records and says what is wrong with them |
+| `mailo-receive` | One `Receiver` trait for IMAP and POP3: the newest messages, search, waiting for new mail with reconnects, flags, moving and deleting. Reads into a reused batch with a limit on its size |
+| `mailo-compose` | Message bodies from Go templates, HTML and text told apart, with Outlook's fixes. Loads templates over HTTPS (public addresses only, limits on time and size) or from Amazon S3 |
+| `mailo-send` | What sits above a transport: one `Sender` trait for SMTP and the provider APIs, the shared retry loop, failover, rate limiting, logging, OAuth token caching, your own functions around a send, a suppression list that learns from bounces and complaints, RFC 8058 one-click unsubscribe, and a background worker with a bounded queue |
+| `mailo-health` | Looks up a sending domain's MX, SPF, DKIM and DMARC records and says what is wrong with them. Checks recipient addresses: syntax, disposable domains, whether the domain takes mail and whether the mailbox exists |
 | `mailo-observe` | Tracing and metrics hooks for sending and receiving, and built-in counters and histograms. Sees counts only, never addresses or content |
-| `mailo-test` | For tests: a recording sender, fake SMTP, IMAP, POP3 and HTTP servers, and the conformance suite every mailo sender passes |
-| `mailo` | Re-exports the core crates and the clients. SMTP, IMAP, POP3 and the sending layer sit behind the `smtp`, `imap`, `pop3` and `send` features, on by default; the provider senders (SendGrid, Mailgun, Postmark, SES) behind `providers`, the domain checks behind `health` and the metrics hooks behind `observe`, off by default. `bounce`, `webhook`, `template`, `html` and `url` add the crates of those names, off by default |
+| `mailo-test` | For tests: a recording sender, an inbox in memory, fake SMTP, IMAP, POP3 and HTTP servers, and the conformance suite every mailo sender passes |
+| `mailo` | Re-exports the core crates and the clients. SMTP, IMAP, POP3 and the sending and receiving layers sit behind the `smtp`, `imap`, `pop3`, `send` and `receive` features, on by default; the provider senders (SendGrid, Mailgun, Postmark, SES) behind `providers`, the domain checks behind `health` and the metrics hooks behind `observe`, off by default. `bounce`, `webhook`, `template`, `compose` (with `compose-url` and `compose-s3`), `html` and `url` add the crates of those names, off by default |
 
-`mailo-send`, `mailo-health`, `mailo-observe` and `mailo-test` are built but not
+`mailo-send`, `mailo-receive`, `mailo-compose`, `mailo-health`, `mailo-observe` and `mailo-test` are built but not
 published yet. `mailo-sasl` is a placeholder for a later phase and is not
 published; its doc comment gives its scope.
 
@@ -95,6 +128,8 @@ numbers, and, for everything that uses the network, the kinetio runtime and `kin
 - Rendering and parsing allocate nothing once their buffers are warm. Tests
   check this with a counting allocator.
 - Every input has a size cap, and parsing nests at most 16 MIME levels.
+- Every network step has a time limit, and nothing is retried without end.
+- Text from outside cannot add header fields, SMTP commands or API fields.
 - `crates/mailo/tests/no_panic.rs` runs a mutation fuzzer over every parser.
   Set `MAILO_FUZZ_ITERS` to run longer.
 
