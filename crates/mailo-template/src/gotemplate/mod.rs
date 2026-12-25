@@ -132,14 +132,15 @@ enum Node {
 }
 
 impl Node {
-    /// The node, when the list that it is in starts at `by` instead of 0.
+    /// The node, when the list that it is in starts `by` further on. That wraps
+    /// around, to move it back.
     fn moved(self, by: u32) -> Node {
         match self {
-            Node::If { pipe, no } => Node::If { pipe, no: no + by },
-            Node::With { pipe, no } => Node::With { pipe, no: no + by },
-            Node::Range { pipe, no } => Node::Range { pipe, no: no + by },
-            Node::Else { kind, end } => Node::Else { kind, end: end + by },
-            Node::Leave { blocks, end } => Node::Leave { blocks, end: end + by },
+            Node::If { pipe, no } => Node::If { pipe, no: no.wrapping_add(by) },
+            Node::With { pipe, no } => Node::With { pipe, no: no.wrapping_add(by) },
+            Node::Range { pipe, no } => Node::Range { pipe, no: no.wrapping_add(by) },
+            Node::Else { kind, end } => Node::Else { kind, end: end.wrapping_add(by) },
+            Node::Leave { blocks, end } => Node::Leave { blocks, end: end.wrapping_add(by) },
             node => node,
         }
     }

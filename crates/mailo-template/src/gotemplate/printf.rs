@@ -12,8 +12,8 @@ use crate::number::{Decimal, Text, not_finite, write_exponent, write_fixed, writ
 const MAX_WIDTH: i64 = 1_000_000;
 /// A float has fewer digits than this after its point.
 const MAX_DIGITS: usize = 1_100;
-/// Values within values that can be printed.
-pub(super) const MAX_DATA_DEPTH: usize = 1_000;
+/// Values within values that can be printed: as many as JSON text can hold.
+pub(super) const MAX_DATA_DEPTH: usize = crate::json::MAX_DEPTH;
 pub(super) const TOO_DEEP: &str = "the value nests too deeply to print";
 
 /// What stands between a `%` and its verb.

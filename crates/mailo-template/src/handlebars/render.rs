@@ -15,8 +15,8 @@ const BYTES_PER_STEP: usize = 4;
 /// Blocks within blocks as they render. More than the parser allows, as a
 /// helper can render the block it stands in once more.
 const MAX_DEPTH: usize = MAX_NESTING + 16;
-/// Values within values that can be printed.
-const MAX_DATA_DEPTH: usize = 1000;
+/// Values within values that can be printed: as many as JSON text can hold.
+const MAX_DATA_DEPTH: usize = crate::json::MAX_DEPTH;
 
 /// Buffers that one render leaves for the next.
 #[derive(Debug, Default)]
