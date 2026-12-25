@@ -1,0 +1,157 @@
+//! The checks over canned DNS answers.
+#![allow(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::cell::Cell;
+use std::io;
+use std::time::Duration;
+
+use kinetio::net::{Mx, Txt};
+use mailo_dkim::PrivateKey;
+use mailo_health::{Checker, Dns, Status};
+
+#[derive(Default)]
+struct Zone {
+    mx: Vec<(&'static str, u16, &'static str)>,
+    txt: Vec<(&'static str, String)>,
+    address: bool,
+    down: bool,
+    now: Cell<usize>,
+    peak: Cell<usize>,
+}
+
+impl Zone {
+    async fn wait(&self) -> io::Result<()> {
+        self.now.set(self.now.get() + 1);
+        self.peak.set(self.peak.get().max(self.now.get()));
+        kinetio::time::sleep(Duration::from_millis(5)).await;
+        self.now.set(self.now.get() - 1);
+        if self.down { Err(io::ErrorKind::TimedOut.into()) } else { Ok(()) }
+    }
+}
+
+impl Dns for &Zone {
+    async fn mx(&self, domain: &str) -> io::Result<Vec<Mx>> {
+        self.wait().await?;
+        let found: Vec<_> = self.mx.iter().filter(|m| m.0 == domain).collect();
+        if found.is_empty() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let mx = found.iter().map(|m| Mx { preference: m.1, exchange: m.2.into() });
+        Ok(mx.filter(|m| !m.exchange.is_empty()).collect())
+    }
+    async fn txt(&self, name: &str) -> io::Result<Vec<Txt>> {
+        self.wait().await?;
+        let found: Vec<_> = self.txt.iter().filter(|t| t.0 == name).collect();
+        if found.is_empty() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        // Long records arrive in pieces.
+        Ok(found
+            .iter()
+            .map(|t| Txt::from_strings(&t.1.as_bytes().chunks(200).collect::<Vec<_>>()).unwrap())
+            .collect())
+    }
+    async fn has_address(&self, _: &str) -> io::Result<bool> {
+        self.wait().await?;
+        Ok(self.address)
+    }
+}
+
+fn key(rsa: bool) -> PrivateKey {
+    if rsa {
+        use aws_lc_rs::encoding::AsDer;
+        let k = aws_lc_rs::rsa::KeyPair::generate(aws_lc_rs::rsa::KeySize::Rsa2048).unwrap();
+        PrivateKey::from_pkcs8_der(AsDer::<aws_lc_rs::encoding::Pkcs8V1Der<'_>>::as_der(&k).unwrap().as_ref()).unwrap()
+    } else {
+        let k = aws_lc_rs::signature::Ed25519KeyPair::generate_pkcs8(&aws_lc_rs::rand::SystemRandom::new()).unwrap();
+        PrivateKey::from_pkcs8_der(k.as_ref()).unwrap()
+    }
+}
+
+#[test]
+fn a_healthy_domain() {
+    let k = key(true);
+    let zone = Zone {
+        mx: vec![("example.com", 10, "mx1.example.com"), ("example.com", 20, "mx2.example.com")],
+        txt: vec![
+            ("example.com", "google-site-verification=x".into()),
+            ("example.com", "v=spf1 mx -all".into()),
+            ("_dmarc.example.com", "v=DMARC1; p=reject".into()),
+            ("s1._domainkey.example.com", k.dns_record().unwrap()),
+        ],
+        ..Zone::default()
+    };
+    kinetio::block_on(async {
+        let c = Checker::new(&zone);
+        let h = c.domain("example.com", &["s1"]).await;
+        assert!(h.is_healthy(), "{h:?}");
+        assert_eq!(h.mx.record, "mx1.example.com (10), mx2.example.com (20)");
+        assert_eq!(h.spf.to_string(), "valid: v=spf1 mx -all");
+        assert_eq!(zone.peak.get(), 4, "lookups run together");
+
+        let h = c.domain("example.com", &["old", "s1"]).await;
+        assert!(!h.is_healthy());
+        assert_eq!((h.dkim[0].0.as_str(), h.dkim[0].1.status), ("old", Status::Missing));
+        assert_eq!((h.dkim[1].0.as_str(), h.dkim[1].1.status), ("s1", Status::Valid));
+
+        // The record is valid either way; only one key matches it.
+        assert_eq!(c.dkim_key("example.com", "s1", &k).await.status, Status::Valid);
+        let other = c.dkim_key("example.com", "s1", &key(true)).await;
+        assert_eq!(other.status, Status::Invalid);
+        assert!(other.detail.contains("does not match"));
+        assert_eq!(c.dkim_key("example.com", "old", &k).await.status, Status::Missing);
+    });
+}
+
+#[test]
+fn ed25519_keys_compare_too() {
+    let k = key(false);
+    let zone = Zone { txt: vec![("e._domainkey.example.com", k.dns_record().unwrap())], ..Zone::default() };
+    kinetio::block_on(async {
+        assert!(Checker::new(&zone).dkim_key("example.com", "e", &k).await.is_valid());
+    });
+}
+
+#[test]
+fn a_missing_domain_is_missing_everywhere_and_an_outage_unknown() {
+    kinetio::block_on(async {
+        for (down, want) in [(false, Status::Missing), (true, Status::Unknown)] {
+            let zone = Zone { down, ..Zone::default() };
+            let h = Checker::new(&zone).domain("nope.example", &["s"]).await;
+            for c in [&h.mx, &h.spf, &h.dmarc, &h.dkim[0].1] {
+                assert_eq!(c.status, want, "{c}");
+            }
+        }
+    });
+}
+
+#[test]
+fn duplicate_records_are_invalid() {
+    let zone = Zone {
+        txt: vec![
+            ("example.com", "v=spf1 -all".into()),
+            ("example.com", "v=spf1 mx -all".into()),
+            ("_dmarc.example.com", "v=DMARC1; p=none".into()),
+            ("_dmarc.example.com", "v=DMARC1; p=reject".into()),
+        ],
+        ..Zone::default()
+    };
+    kinetio::block_on(async {
+        let c = Checker::new(&zone);
+        let spf = c.spf("example.com").await;
+        assert_eq!((spf.status, spf.record.as_str()), (Status::Invalid, "v=spf1 -all | v=spf1 mx -all"));
+        assert_eq!(c.dmarc("example.com").await.status, Status::Invalid);
+    });
+}
+
+#[test]
+fn null_and_implicit_mx() {
+    kinetio::block_on(async {
+        let null = Zone { mx: vec![("example.com", 0, "")], ..Zone::default() };
+        assert_eq!(Checker::new(&null).mx("example.com").await.status, Status::Invalid);
+        for (address, want) in [(true, Status::Valid), (false, Status::Missing)] {
+            let own = Zone { mx: vec![("example.com", 0, "example.com")], address, ..Zone::default() };
+            assert_eq!(Checker::new(&own).mx("example.com").await.status, want);
+        }
+    });
+}
