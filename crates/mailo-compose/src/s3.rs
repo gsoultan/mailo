@@ -47,9 +47,11 @@ impl fmt::Debug for S3 {
 }
 
 impl S3 {
-    /// Buckets in `region`.
+    /// Buckets in `region`; if empty, the one in `AWS_REGION` or the
+    /// profile.
     pub fn new(region: &str, provider: Provider) -> S3 {
-        S3 { signer: Signer::new(region, "s3"), provider, endpoint: None, loader: Loader::new(), http: None }
+        let region = if region.is_empty() { provider.region().unwrap_or_default() } else { region.to_owned() };
+        S3 { signer: Signer::new(&region, "s3"), provider, endpoint: None, loader: Loader::new(), http: None }
     }
 
     /// Use the server at this base URL instead of Amazon's. Buckets become

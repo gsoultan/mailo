@@ -10,7 +10,8 @@
 //!
 //! Observers see counts, sizes and outcomes. They are never given an
 //! address, a subject or any content, so nothing personal can end up in a
-//! metric label or a trace.
+//! metric label or a trace. If you do want them recorded, wrap the sender
+//! in a [`mailo_send::Around`], whose function sees the whole message.
 //!
 //! ```
 //! use std::sync::Arc;

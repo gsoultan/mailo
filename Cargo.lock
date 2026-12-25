@@ -121,8 +121,10 @@ name = "mailo"
 version = "0.1.1"
 dependencies = [
  "mailo-addr",
+ "mailo-aws",
  "mailo-bounce",
  "mailo-codec",
+ "mailo-compose",
  "mailo-dkim",
  "mailo-health",
  "mailo-html",
@@ -131,6 +133,7 @@ dependencies = [
  "mailo-observe",
  "mailo-pop3",
  "mailo-providers",
+ "mailo-receive",
  "mailo-send",
  "mailo-smtp",
  "mailo-template",

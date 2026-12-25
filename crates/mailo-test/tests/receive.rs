@@ -614,3 +614,81 @@ fn an_inbox_in_memory() {
         r.ping().await.unwrap();
     });
 }
+
+#[test]
+fn nonsense_from_the_server_does_no_harm() {
+    // Good answers with bytes changed, dropped and repeated.
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut below = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let mut garble = move |s: String| {
+        let mut b = s.into_bytes();
+        for _ in 0..below(4) {
+            if b.is_empty() {
+                break;
+            }
+            let (i, n) = (below(b.len()), below(12));
+            let end = (i + n).min(b.len());
+            match below(4) {
+                0 => b[i] = b" *()[]{}\\\"09AZ\r\n~"[below(18)],
+                1 => drop(b.drain(i..end)),
+                2 => b.extend_from_within(i..end),
+                _ => b.truncate(i),
+            }
+        }
+        String::from_utf8(b).ok()
+    };
+    kinetio::block_on(async move {
+        let rounds: usize = std::env::var("MAILO_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000) / 100;
+        let garble = Rc::new(RefCell::new(move |s: Option<String>| s.and_then(&mut garble)));
+        let g = Rc::clone(&garble);
+        let i = script(IMAP, move |_, line| {
+            let r = match line {
+                l if l.contains("BODY") => ok(l, &(body(1, &msg(1)) + &body(2, &msg(2)))),
+                l if l.contains("FETCH") => ok(l, &sizes(1..=2, 100)),
+                l if l.contains("SEARCH") => ok(l, "* SEARCH 1 2\r\n"),
+                l if l.contains("LIST") => ok(l, "* LIST (\\Noselect) \"/\" \"A&AOk-\"\r\n"),
+                l => usual(l, 2, 1),
+            };
+            g.borrow_mut()(r)
+        });
+        let p = script("+OK hi\r\n", move |_, line| {
+            let r = match line.split(' ').next().unwrap_or_default() {
+                "STAT" => "+OK 2 200\r\n".to_owned(),
+                "LIST" => "+OK\r\n1 100\r\n2 100\r\n.\r\n".to_owned(),
+                "UIDL" => "+OK\r\n1 a\r\n2 b\r\n.\r\n".to_owned(),
+                "RETR" => format!("+OK\r\n{}.\r\n", msg(1)),
+                "CAPA" => "+OK\r\nUSER\r\nUIDL\r\nPIPELINING\r\n.\r\n".to_owned(),
+                _ => "+OK\r\n".to_owned(),
+            };
+            garble.borrow_mut()(Some(r))
+        });
+        let mut mail = Batch::new();
+        for _ in 0..rounds {
+            let mut cfg = imap_config("127.0.0.1", i.port);
+            cfg.timeouts.command = Duration::from_millis(5);
+            let mut r = ImapReceiver::new(cfg).retry(quick(0));
+            let login = pop3::Credentials::Password { user: "me".into(), pass: "pw".into() };
+            let mut cfg = pop3::Config::new("127.0.0.1", p.port, login);
+            cfg.security = pop3::Security::None;
+            cfg.allow_plaintext_auth = true;
+            cfg.timeouts.command = Duration::from_millis(5);
+            let mut q = Pop3Receiver::new(cfg).retry(quick(0));
+            let work = async {
+                let _ = r.receive(5, &mut mail).await;
+                assert!(mail.len() <= 5);
+                let _ = r.search(&Search::default(), 1, &mut mail).await;
+                assert!(mail.len() <= 1);
+                let _ = r.mark_seen([1]).await;
+                let _ = r.mailboxes().await;
+                let _ = q.receive(5, &mut mail).await;
+                assert!(mail.len() <= 5);
+            };
+            timeout(Duration::from_secs(5), work).await.expect("the receiver hangs");
+        }
+    });
+}
