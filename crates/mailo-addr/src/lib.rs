@@ -365,9 +365,24 @@ pub fn write(name: &str, email: &str, out: &mut Vec<u8>) -> Result<(), AddrError
     Ok(())
 }
 
+/// Whether `n` is one quoted string of printable ASCII, and not two with
+/// something between them.
+fn is_quoted(n: &[u8]) -> bool {
+    let Some(inner) = n.strip_prefix(b"\"").and_then(|r| r.strip_suffix(b"\"")) else { return false };
+    let mut esc = false;
+    for &c in inner {
+        if !c.is_ascii() || (c == b'"' && !esc) {
+            return false;
+        }
+        esc = c == b'\\' && !esc;
+    }
+    !esc
+}
+
 /// Parse `input` (any form [`parse`] accepts) and append it in canonical
 /// header form. The equivalent of gsmail's `FormatAddress`. `scratch` and
-/// `scratch2` are reused between calls.
+/// `scratch2` are reused between calls. A name with a line break in it is
+/// refused, although [`parse`] takes one from a folded header.
 pub fn format_into(
     input: &str,
     out: &mut Vec<u8>,
@@ -379,10 +394,12 @@ pub fn format_into(
         out.extend_from_slice(a.email.as_bytes());
         return Ok(());
     }
-    // Plain atoms or an already well-formed quoted string pass through.
     let n = a.name.as_bytes();
-    let quoted_ok = n.len() >= 2 && n.first() == Some(&b'"') && n.last() == Some(&b'"') && n.is_ascii();
-    if quoted_ok || (n.iter().all(|&c| is_atext(c) || c == b' ') && !a.name.contains("  ")) {
+    if n.iter().any(|&c| is_illegal(c)) {
+        return Err(AddrError::IllegalChar);
+    }
+    // Plain atoms or an already well-formed quoted string pass through.
+    if is_quoted(n) || (n.iter().all(|&c| is_atext(c) || c == b' ') && !a.name.contains("  ")) {
         out.extend_from_slice(n);
         out.extend_from_slice(b" <");
         out.extend_from_slice(a.email.as_bytes());
@@ -488,6 +505,20 @@ mod tests {
         assert_eq!(parse("a@@b"), Err(AddrError::Malformed));
         assert_eq!(parse("Alice <>"), Err(AddrError::Empty));
         assert_eq!(parse("\"unterminated <a@b.c>"), Err(AddrError::Malformed));
+    }
+
+    #[test]
+    fn a_quoted_name_cannot_leave_its_quotes() {
+        assert_eq!(fmt("\"x\r\nBcc: v@e.x\" <a@b.c>"), Err(AddrError::IllegalChar));
+        assert_eq!(fmt("\"x\ny\" <a@b.c>"), Err(AddrError::IllegalChar));
+        assert_eq!(fmt("=?utf-8?q?x=0D=0ABcc:_v@e.x?= <a@b.c>"), Err(AddrError::IllegalChar));
+        // Two mailboxes in one string are a strange name, not two mailboxes.
+        let two = fmt("\"a\" <evil@x.y>, \"b\" <a@b.c>").unwrap_or_default();
+        assert_eq!(parse_list(&two).map(|a| a.map(|a| a.email)).collect::<Vec<_>>(), [Ok("a@b.c")], "{two}");
+        assert_eq!(fmt("\"a \\\"b\\\", c\" <a@b.c>").as_deref(), Ok("\"a \\\"b\\\", c\" <a@b.c>"));
+        // The last quote is escaped, so it does not close the string.
+        let open = fmt("\"a\\\" <a@b.c>").unwrap_or_default();
+        assert!(open.is_empty() || parse(&open).is_ok_and(|a| a.email == "a@b.c"), "{open}");
     }
 
     #[test]

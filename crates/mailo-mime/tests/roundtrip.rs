@@ -104,7 +104,10 @@ fn refuses_injection() {
         Email { headers: &[("Bad Name", "v")], ..base },
         Email { headers: &[("Content-Type", "text/html")], ..base },
         Email { headers: &[("Bcc", "x@y.z")], ..base },
+        Email { headers: &[("DKIM-Signature", "v=1")], ..base },
         Email { reply_to: "nope", ..base },
+        Email { from: "\"x\r\nBcc: x@y.z\" <a@example.com>", ..base },
+        Email { reply_to: "\"x\r\nBcc: x@y.z\" <a@example.com>", ..base },
     ];
     let want = [
         RenderError::HeaderInjection,
@@ -113,7 +116,10 @@ fn refuses_injection() {
         RenderError::InvalidHeaderName,
         RenderError::ReservedHeader,
         RenderError::ReservedHeader,
+        RenderError::ReservedHeader,
         RenderError::InvalidReplyTo(mailo_addr::AddrError::Malformed),
+        RenderError::InvalidFrom(mailo_addr::AddrError::IllegalChar),
+        RenderError::InvalidReplyTo(mailo_addr::AddrError::IllegalChar),
     ];
     for (e, w) in bad.iter().zip(want) {
         assert_eq!(r.render(e).err(), Some(w));
@@ -123,7 +129,7 @@ fn refuses_injection() {
     let atts = [Attachment { content_type: "text/html\"; x", ..Attachment::default() }];
     assert_eq!(r.render(&Email { attachments: &atts, ..base }).err(), Some(RenderError::InvalidContentType));
     // Invalid To entries are skipped, not fatal (gsmail behaviour).
-    let ok = r.render(&Email { to: &["bad\r\n", "good@example.com"], ..base }).map(<[u8]>::to_vec);
+    let ok = r.render(&Email { to: &["bad\r\n", "\"x\r\nBcc: x@y.z\" <b@example.com>", "good@example.com"], ..base }).map(<[u8]>::to_vec);
     assert!(ok.is_ok_and(|v| String::from_utf8_lossy(&v).contains("To: good@example.com\r\n")));
 }
 

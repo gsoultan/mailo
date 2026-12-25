@@ -298,6 +298,9 @@ fn check(e: &Email<'_>) -> Result<(), Error> {
     if e.subject.bytes().any(|c| c == b'\r' || c == b'\n') {
         return Err(Error::Invalid("line break in the subject"));
     }
+    if e.from.bytes().chain(e.reply_to.bytes()).any(|c| c == b'\r' || c == b'\n') {
+        return Err(Error::Invalid("line break in an address"));
+    }
     mailo_addr::parse(e.from).map_err(|_| Error::Invalid("invalid From address"))?;
     if !e.reply_to.is_empty() {
         mailo_addr::parse(e.reply_to).map_err(|_| Error::Invalid("invalid Reply-To address"))?;
