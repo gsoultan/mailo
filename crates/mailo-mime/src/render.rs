@@ -200,26 +200,12 @@ fn write_text_header(out: &mut Vec<u8>, name: &str, value: &str) {
 }
 
 /// Append `name="value"` and, for non-ASCII values, `name*=utf-8''%XX`
-/// (RFC 2231) after it. The quoted form then has `_` for each character
+/// (RFC 2231) before it. The quoted form then has `_` for each character
 /// that does not fit: old versions of Outlook read only that one, and
-/// would call the file `ATT00001.dat` without it.
+/// would call the file `ATT00001.dat` without it. Some parsers read only
+/// the first, so the exact name goes there.
 fn write_param(out: &mut Vec<u8>, name: &str, value: &str) {
-    out.extend_from_slice(b"; ");
-    out.extend_from_slice(name.as_bytes());
-    out.extend_from_slice(b"=\"");
-    let mut ascii = true;
-    for c in value.chars() {
-        match c {
-            '"' | '\\' => out.extend_from_slice(&[b'\\', c as u8]),
-            ' '..='~' => out.push(c as u8),
-            _ => {
-                ascii = false;
-                out.push(b'_');
-            }
-        }
-    }
-    out.push(b'"');
-    if !ascii {
+    if value.bytes().any(|c| !(0x20..0x7f).contains(&c)) {
         out.extend_from_slice(b"; ");
         out.extend_from_slice(name.as_bytes());
         out.extend_from_slice(b"*=utf-8''");
@@ -234,6 +220,17 @@ fn write_param(out: &mut Vec<u8>, name: &str, value: &str) {
             }
         }
     }
+    out.extend_from_slice(b"; ");
+    out.extend_from_slice(name.as_bytes());
+    out.extend_from_slice(b"=\"");
+    for c in value.chars() {
+        match c {
+            '"' | '\\' => out.extend_from_slice(&[b'\\', c as u8]),
+            ' '..='~' => out.push(c as u8),
+            _ => out.push(b'_'),
+        }
+    }
+    out.push(b'"');
 }
 
 const BOUNDARY_PREFIX: &[u8] = b"=_mailo_";
@@ -531,7 +528,7 @@ mod tests {
     fn rfc2231_filename() {
         let mut o = Vec::new();
         write_param(&mut o, "filename", "r\u{e9}sum\u{e9} 1.pdf");
-        assert_eq!(o, b"; filename=\"r_sum_ 1.pdf\"; filename*=utf-8''r%C3%A9sum%C3%A9%201.pdf");
+        assert_eq!(o, b"; filename*=utf-8''r%C3%A9sum%C3%A9%201.pdf; filename=\"r_sum_ 1.pdf\"");
         o.clear();
         write_param(&mut o, "filename", "a \"b\".txt");
         assert_eq!(o, b"; filename=\"a \\\"b\\\".txt\"");
