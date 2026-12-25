@@ -225,7 +225,9 @@ fn addresses_have_the_right_form() {
 fn the_domain_is_asked_only_when_wanted() {
     use mailo_health::{AddressError, DISPOSABLE_DOMAINS, Validator, is_disposable};
     assert!(DISPOSABLE_DOMAINS.is_sorted());
-    assert!(is_disposable("a@Yopmail.com") && is_disposable("a@x.mailinator.com") && !is_disposable("a@notmailinator.com"));
+    assert!(
+        is_disposable("a@Yopmail.com") && is_disposable("a@x.mailinator.com") && !is_disposable("a@notmailinator.com")
+    );
     kinetio::block_on(async {
         let mut z = Zone { mx: vec![("good.com", 10, "mx.good.com"), ("null.com", 0, "")], ..Zone::default() };
         z.mx.push(("self.com", 0, "self.com"));

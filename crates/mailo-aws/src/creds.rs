@@ -434,7 +434,7 @@ impl Provider {
         let mut c = HttpClient::new(ep, self.opts(t));
         let hs: [&[u8]; 1] = [headers];
         let ps: [&[u8]; 1] = [path.as_bytes()];
-        let r = c.request(&Request { method, path: &ps, headers: &hs, body }).await?;
+        let r = c.request(&Request { method, path: &ps, query: &[], headers: &hs, body }).await?;
         let cut = r.body.get(..1024).unwrap_or(r.body);
         Ok(Fetched {
             status: r.status,

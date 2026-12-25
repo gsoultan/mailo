@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use kinetio_http_tls::rustls;
 use kinetio_http_tls::{ClientConfig, ServerConfig};
-use mailo_smtp::{Client, Config, CredentialFuture, CredentialSource, Credentials, Envelope, Error, Pool, PoolConfig, Security};
+use mailo_smtp::{
+    Client, Config, CredentialFuture, CredentialSource, Credentials, Envelope, Error, Pool, PoolConfig, Security,
+};
 
 const CERT: &str = include_str!("fixtures/cert.pem");
 const KEY: &str = include_str!("fixtures/key.pem");
@@ -540,7 +542,8 @@ fn pool_limits_and_close() {
     });
     run(async {
         let cfg = config(port, Security::None);
-        let at_once = PoolConfig { max_open: 1, max_idle: usize::MAX, wait_timeout: Duration::ZERO, ..Default::default() };
+        let at_once =
+            PoolConfig { max_open: 1, max_idle: usize::MAX, wait_timeout: Duration::ZERO, ..Default::default() };
         let pool = Pool::new(cfg.clone(), at_once);
         let c = pool.get().await.unwrap();
         let e = pool.get().await.unwrap_err();

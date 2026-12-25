@@ -125,9 +125,8 @@ impl Inner {
         let limit = self.cfg.timeouts.connect;
         let mut again = true;
         loop {
-            let cred = timeout(limit, source.credentials())
-                .await
-                .map_err(|_| Error::Timeout("fetching credentials"))??;
+            let cred =
+                timeout(limit, source.credentials()).await.map_err(|_| Error::Timeout("fetching credentials"))??;
             match Client::connect_as(&self.cfg, Some(&cred)).await {
                 Err(Error::Rejected { step: "AUTH", code, .. })
                     if again && (500..600).contains(&code) && source.refused(&cred) =>

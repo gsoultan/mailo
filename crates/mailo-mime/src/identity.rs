@@ -175,8 +175,17 @@ mod tests {
     }
 
     const GSMAIL: [(&str, &str); 3] = [
-        ("From: Ann <a@example.com>\r\nTo: b@example.com\r\nSubject: Hi\r\nDate: Mon, 1 Jan 2024 00:00:00 +0000\r\n\r\nbody", "10ae2e7eef19585b6e6938b8a489f9c082c85a73ad397519d599c2a1b4d72b8c"),
-        ("From: a@example.com\r\nTo: \"Bob \\\"B\\\\\" <b@example.com>, Carol <c@example.com>\r\nSubject: Hi\r\n\r\n", "2ff0b8e05c7ca7a56ce8b1b6ea6add517aaa8c8d67c71236e5fad2ef458ae10d"),
-        ("From: a@example.com\r\nSubject: s\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\ntext\r\n--x\r\nContent-Type: text/html\r\n\r\n<p>h</p>\r\n--x\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"a.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC\r\n--x--\r\n", "65f119057b8b95137ec278cca7b037572b6ded7f6906415698916ff6205b361f"),
+        (
+            "From: Ann <a@example.com>\r\nTo: b@example.com\r\nSubject: Hi\r\nDate: Mon, 1 Jan 2024 00:00:00 +0000\r\n\r\nbody",
+            "10ae2e7eef19585b6e6938b8a489f9c082c85a73ad397519d599c2a1b4d72b8c",
+        ),
+        (
+            "From: a@example.com\r\nTo: \"Bob \\\"B\\\\\" <b@example.com>, Carol <c@example.com>\r\nSubject: Hi\r\n\r\n",
+            "2ff0b8e05c7ca7a56ce8b1b6ea6add517aaa8c8d67c71236e5fad2ef458ae10d",
+        ),
+        (
+            "From: a@example.com\r\nSubject: s\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\ntext\r\n--x\r\nContent-Type: text/html\r\n\r\n<p>h</p>\r\n--x\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"a.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC\r\n--x--\r\n",
+            "65f119057b8b95137ec278cca7b037572b6ded7f6906415698916ff6205b361f",
+        ),
     ];
 }

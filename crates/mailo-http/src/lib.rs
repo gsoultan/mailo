@@ -181,6 +181,10 @@ pub struct Options {
     pub max_drain: usize,
     /// Trusted roots and TLS settings. Defaults to the system roots.
     pub tls: Option<ClientConfig>,
+    /// Connect only to addresses on the public internet. Set it when
+    /// someone else chooses the host, who could otherwise make you ask a
+    /// server on your own network, or a cloud's credential service.
+    pub public_only: bool,
     /// Use io_uring send/receive queues when the runtime has them.
     pub prefer_ring: bool,
 }
@@ -193,6 +197,7 @@ impl Default for Options {
             max_body: 64 * 1024,
             max_drain: 1024 * 1024,
             tls: None,
+            public_only: false,
             prefer_ring: true,
         }
     }
@@ -206,6 +211,8 @@ pub struct Request<'a> {
     pub method: &'a str,
     /// Path pieces appended, in order, after the endpoint's prefix.
     pub path: &'a [&'a [u8]],
+    /// The query after the `?`, already encoded; empty for none.
+    pub query: &'a [u8],
     /// Extra header lines.
     pub headers: &'a [&'a [u8]],
     /// The body (sent with `Content-Length`; empty for none).
@@ -361,6 +368,7 @@ pub struct HttpClient {
     conn: Option<Conn>,
     last_used: Instant,
     head: Vec<u8>,
+    location: Vec<u8>,
     line: Vec<u8>,
     body: Vec<u8>,
 }
@@ -388,6 +396,7 @@ impl HttpClient {
             conn: None,
             last_used: Instant::now(),
             head: Vec::with_capacity(512),
+            location: Vec::new(),
             line: Vec::with_capacity(256),
             body: Vec::with_capacity(1024),
         }
@@ -396,6 +405,12 @@ impl HttpClient {
     /// The endpoint.
     pub fn endpoint(&self) -> &Endpoint {
         &self.ep
+    }
+
+    /// The `Location` of the last response, if it had one. Redirects are
+    /// never followed for you.
+    pub fn location(&self) -> &[u8] {
+        &self.location
     }
 
     /// Whether a kept-alive connection is open.
@@ -465,6 +480,13 @@ impl HttpClient {
         if !h.get(start..).is_some_and(valid_path) || req.method.bytes().any(|c| !c.is_ascii_uppercase()) {
             return Err(Error::Invalid("bad request path or method"));
         }
+        if !req.query.is_empty() {
+            if !req.query.iter().all(|c| c.is_ascii_graphic() && *c != b'#') {
+                return Err(Error::Invalid("bad request query"));
+            }
+            h.push(b'?');
+            h.extend_from_slice(req.query);
+        }
         h.extend_from_slice(b" HTTP/1.1\r\nHost: ");
         self.ep.push_authority(h);
         h.extend_from_slice(b"\r\nUser-Agent: mailo\r\n");
@@ -481,7 +503,11 @@ impl HttpClient {
     }
 
     async fn connect(&mut self) -> Result<Conn, Error> {
-        let tcp = TcpStream::connect_host(&self.ep.host, self.ep.port).await?;
+        let tcp = if self.opts.public_only {
+            public(&self.ep).await?
+        } else {
+            TcpStream::connect_host(&self.ep.host, self.ep.port).await?
+        };
         let _ = tcp.set_nodelay(true);
         let raw = if self.opts.prefer_ring {
             match RingStream::try_new(tcp) {
@@ -562,6 +588,7 @@ impl HttpClient {
             }
             let (status, http11) = status_line(&self.line).ok_or(Error::Protocol("bad HTTP status line"))?;
             let mut head = Head { status, framing: Framing::Close, keep_alive: http11, retry_after: None };
+            self.location.clear();
             let mut length = None;
             let mut chunked = false;
             let mut lines = 0usize;
@@ -599,6 +626,9 @@ impl HttpClient {
                             head.keep_alive = true;
                         }
                     }
+                } else if name.eq_ignore_ascii_case(b"location") {
+                    self.location.clear();
+                    self.location.extend_from_slice(value);
                 } else if name.eq_ignore_ascii_case(b"retry-after") {
                     head.retry_after = retry_after(value);
                 }
@@ -696,6 +726,21 @@ impl HttpClient {
         }
         Ok((*seen > max_body, true))
     }
+}
+
+/// Connect to one of the host's public addresses. The address is checked
+/// after the lookup and then used, so a name cannot change in between.
+async fn public(ep: &Endpoint) -> Result<TcpStream, Error> {
+    let mut last = Error::Invalid("the host has no public address");
+    for a in kinetio::net::lookup_host(&ep.host, ep.port).await? {
+        if mailo_addr::is_public_ip(a.ip()) {
+            match TcpStream::connect(a).await {
+                Ok(s) => return Ok(s),
+                Err(e) => last = Error::Io(e),
+            }
+        }
+    }
+    Err(last)
 }
 
 fn trim_eol(l: &[u8]) -> &[u8] {

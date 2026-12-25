@@ -220,7 +220,7 @@ impl Core {
         let body: &[u8] = if method == "GET" { &[] } else { &self.body };
         let http = &mut self.http;
         retry(&self.retry, async || {
-            let r = http.request(&http::Request { method, path, headers, body }).await?;
+            let r = http.request(&http::Request { method, path, query: &[], headers, body }).await?;
             if ok(r.status) { Ok(()) } else { Err(Error::http(provider, &r)) }
         })
         .await

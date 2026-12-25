@@ -13,6 +13,7 @@ categories.workspace = true
 [dependencies]
 kinetio.workspace = true
 kinetio-http-tls.workspace = true
+mailo-addr.workspace = true
 mailo-time.workspace = true
 mailo-smtp.workspace = true
 

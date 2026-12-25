@@ -43,7 +43,9 @@ const ROUNDS: usize = 200;
 fn reading_allocates_nothing_after_warm_up() {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
-    let body = "From: A <a@b.c>\r\nTo: d@e.f\r\nSubject: =?utf-8?q?x=C3=A9?=\r\nContent-Type: text/plain\r\n\r\n".to_owned() + &"line of text\r\n".repeat(200);
+    let body = "From: A <a@b.c>\r\nTo: d@e.f\r\nSubject: =?utf-8?q?x=C3=A9?=\r\nContent-Type: text/plain\r\n\r\n"
+        .to_owned()
+        + &"line of text\r\n".repeat(200);
     let h = thread::spawn(move || {
         let (s, _) = l.accept().unwrap();
         s.set_nodelay(true).unwrap();

@@ -89,7 +89,9 @@ fn suppressed_recipients_are_removed_everywhere() {
 
         let to = ["ok@example.com", "bad@Example.com"];
         let email = mail(&to, &["CC@example.com"]);
-        s.send(&Outgoing { email, bcc: &["B <bad@example.com>", "b@example.com"], ..Outgoing::default() }).await.unwrap();
+        s.send(&Outgoing { email, bcc: &["B <bad@example.com>", "b@example.com"], ..Outgoing::default() })
+            .await
+            .unwrap();
         {
             let sent = fake.sent.borrow();
             assert_eq!(sent[0].to, ["ok@example.com"]);
@@ -462,7 +464,11 @@ fn suppression_checks_the_envelope() {
         let fake = Fake::default();
         let mut s = Suppress::new(fake.clone(), Arc::new(list));
         let email = mail(&["everyone@example.com"], &[]);
-        let to = |to| Outgoing { email, envelope: Envelope { from: Some("bounce+1@example.com"), to }, ..Outgoing::default() };
+        let to = |to| Outgoing {
+            email,
+            envelope: Envelope { from: Some("bounce+1@example.com"), to },
+            ..Outgoing::default()
+        };
         s.send(&to(&["Bad <BAD@example.com>", "ok@example.com"])).await.unwrap();
         // Never falls back to the headers.
         assert!(matches!(s.send(&to(&["bad@example.com"])).await, Err(Error::AllSuppressed)));

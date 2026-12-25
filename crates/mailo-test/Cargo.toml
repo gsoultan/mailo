@@ -24,6 +24,8 @@ mailo-time.workspace = true
 aws-lc-rs.workspace = true
 mailo-aws.workspace = true
 mailo-codec.workspace = true
+mailo-compose = { workspace = true, features = ["url", "s3"] }
+mailo-template.workspace = true
 mailo-dkim.workspace = true
 mailo-health = { workspace = true, features = ["probe"] }
 mailo-pop3.workspace = true

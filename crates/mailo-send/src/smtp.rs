@@ -85,7 +85,8 @@ impl Sender for SmtpSender {
         };
         let mut receipt = Receipt::default();
         let mut to: Vec<&str> = std::mem::take(&mut self.spare);
-        let derived = if m.envelope.to.is_empty() { [m.email.to, m.email.cc, m.bcc] } else { [m.envelope.to, &[], &[]] };
+        let derived =
+            if m.envelope.to.is_empty() { [m.email.to, m.email.cc, m.bcc] } else { [m.envelope.to, &[], &[]] };
         for &r in derived.into_iter().flatten() {
             match mailo_addr::parse(r) {
                 Ok(a) => to.push(a.email),

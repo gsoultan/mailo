@@ -170,6 +170,20 @@ name = "mailo-codec"
 version = "0.1.1"
 
 [[package]]
+name = "mailo-compose"
+version = "0.1.1"
+dependencies = [
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-aws",
+ "mailo-html",
+ "mailo-http",
+ "mailo-send",
+ "mailo-template",
+ "mailo-time",
+]
+
+[[package]]
 name = "mailo-dkim"
 version = "0.1.1"
 dependencies = [
@@ -201,6 +215,7 @@ version = "0.1.1"
 dependencies = [
  "kinetio",
  "kinetio-http-tls",
+ "mailo-addr",
  "mailo-smtp",
  "mailo-time",
 ]
@@ -318,6 +333,7 @@ dependencies = [
  "mailo-addr",
  "mailo-aws",
  "mailo-codec",
+ "mailo-compose",
  "mailo-dkim",
  "mailo-health",
  "mailo-imap",
@@ -327,6 +343,7 @@ dependencies = [
  "mailo-receive",
  "mailo-send",
  "mailo-smtp",
+ "mailo-template",
  "mailo-time",
 ]
 

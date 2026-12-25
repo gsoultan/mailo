@@ -178,8 +178,7 @@ mod tests {
     fn shared_by_threads_without_going_over() {
         let b = TokenBucket::new(Duration::from_secs(3600), 1000);
         let taken: usize = std::thread::scope(|s| {
-            let all: Vec<_> =
-                (0..4).map(|_| s.spawn(|| (0..5000).filter(|_| b.take_at(0).is_ok()).count())).collect();
+            let all: Vec<_> = (0..4).map(|_| s.spawn(|| (0..5000).filter(|_| b.take_at(0).is_ok()).count())).collect();
             all.into_iter().map(|h| h.join().unwrap()).sum()
         });
         assert_eq!(taken, 1000);

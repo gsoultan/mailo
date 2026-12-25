@@ -58,11 +58,11 @@ pub const DISPOSABLE_DOMAINS: &[&str] = &[
 pub fn is_valid_address(address: &str) -> bool {
     let Some((local, domain)) = address.split_once('@') else { return false };
     let local_ok = |c: u8| c.is_ascii_alphanumeric() || b"._%+-".contains(&c);
-    let label_ok = |l: &str| {
-        (1..=63).contains(&l.len()) && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-    };
+    let label_ok = |l: &str| (1..=63).contains(&l.len()) && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
     let tld_ok = |t: &str| {
-        t.len() >= 2 && (t.bytes().all(|c| c.is_ascii_alphabetic()) || t.get(..4).is_some_and(|x| x.eq_ignore_ascii_case("xn--")))
+        t.len() >= 2
+            && (t.bytes().all(|c| c.is_ascii_alphabetic())
+                || t.get(..4).is_some_and(|x| x.eq_ignore_ascii_case("xn--")))
     };
     address.len() <= 254
         && (1..=64).contains(&local.len())

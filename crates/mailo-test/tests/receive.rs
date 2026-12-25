@@ -276,13 +276,8 @@ fn one_bad_message_does_not_block_the_mailbox() {
         let mut mail = Batch::new();
         scripted(&s).receive(10, &mut mail).await.unwrap();
         let got: Vec<_> = mail.iter().map(|m| (m.uid, m.content().err())).collect();
-        let want = [
-            (6, None),
-            (4, Some(Unread::Refused)),
-            (3, Some(Unread::Refused)),
-            (2, Some(Unread::TooLarge)),
-            (1, None),
-        ];
+        let want =
+            [(6, None), (4, Some(Unread::Refused)), (3, Some(Unread::Refused)), (2, Some(Unread::TooLarge)), (1, None)];
         assert_eq!(got, want, "{:#?}", s.log.borrow());
     });
 }
@@ -594,16 +589,17 @@ fn an_inbox_in_memory() {
 
         let calls = Rc::new(RefCell::new(String::new()));
         let log = Rc::clone(&calls);
-        let mut hooked = AroundReceive::new(inbox.clone(), async move |next: &mut Inbox, call: Call<'_>, mail: &mut Batch| {
-            log.borrow_mut().push(match call {
-                Call::Receive(_) => 'r',
-                Call::Search(..) => 's',
-                Call::Idle(_) => 'i',
+        let mut hooked =
+            AroundReceive::new(inbox.clone(), async move |next: &mut Inbox, call: Call<'_>, mail: &mut Batch| {
+                log.borrow_mut().push(match call {
+                    Call::Receive(_) => 'r',
+                    Call::Search(..) => 's',
+                    Call::Idle(_) => 'i',
+                });
+                call.run(next, mail).await?;
+                mail.retain(|m| m.uid != 4);
+                Ok(())
             });
-            call.run(next, mail).await?;
-            mail.retain(|m| m.uid != 4);
-            Ok(())
-        });
         hooked.receive(1, &mut mail).await.unwrap();
         assert!(mail.is_empty());
         hooked.search(&Search::default(), 1, &mut mail).await.unwrap();

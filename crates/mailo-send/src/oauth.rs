@@ -289,10 +289,10 @@ impl mailo_smtp::CredentialSource for OAuth {
     fn credentials(&self) -> mailo_smtp::CredentialFuture<'_> {
         use mailo_smtp::Credentials;
         Box::pin(async {
-            let token = self.token().await.map_err(|e| mailo_smtp::Error::Credentials {
-                transient: e.is_retryable(),
-                source: Box::new(e),
-            })?;
+            let token = self
+                .token()
+                .await
+                .map_err(|e| mailo_smtp::Error::Credentials { transient: e.is_retryable(), source: Box::new(e) })?;
             let (user, token) = (self.user.to_string(), token.to_string());
             Ok(if self.bearer { Credentials::OAuthBearer { user, token } } else { Credentials::OAuth2 { user, token } })
         })

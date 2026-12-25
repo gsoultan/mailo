@@ -27,7 +27,10 @@ pub struct Pop3Receiver {
 
 impl fmt::Debug for Pop3Receiver {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Pop3Receiver").field("host", &self.cfg.host).field("delete", &self.delete).finish_non_exhaustive()
+        f.debug_struct("Pop3Receiver")
+            .field("host", &self.cfg.host)
+            .field("delete", &self.delete)
+            .finish_non_exhaustive()
     }
 }
 

@@ -43,7 +43,9 @@ impl<T: fmt::Display + ?Sized> fmt::Display for Escaped<'_, T> {
             fn write_str(&mut self, s: &str) -> fmt::Result {
                 s.chars().try_for_each(|c| match c {
                     '"' | '\\' => write!(self.0, "\\{c}"),
-                    c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => write!(self.0, "{}", c.escape_default()),
+                    c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => {
+                        write!(self.0, "{}", c.escape_default())
+                    }
                     c => self.0.write_char(c),
                 })
             }

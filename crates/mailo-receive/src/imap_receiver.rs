@@ -213,12 +213,7 @@ impl ImapReceiver {
         }
     }
 
-    async fn store(
-        &mut self,
-        uids: impl IntoIterator<Item = u32>,
-        op: FlagOp,
-        flags: &[&str],
-    ) -> Result<(), Error> {
+    async fn store(&mut self, uids: impl IntoIterator<Item = u32>, op: FlagOp, flags: &[&str]) -> Result<(), Error> {
         self.change(uids, true, async |c, uids| c.store(uids, op, flags).await).await
     }
 
@@ -505,7 +500,10 @@ impl ImapReceiver {
 /// Which messages to load.
 #[derive(Clone, Copy)]
 enum Wanted<'a> {
-    Newest { exists: u32, limit: usize },
+    Newest {
+        exists: u32,
+        limit: usize,
+    },
     /// Ascending.
     Uids(&'a [u32]),
 }
