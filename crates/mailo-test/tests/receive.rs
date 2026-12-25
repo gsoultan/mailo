@@ -625,7 +625,7 @@ fn nonsense_from_the_server_does_no_harm() {
         seed ^= seed << 17;
         (seed % n as u64) as usize
     };
-    let mut garble = move |s: String| {
+    let garble = move |s: String| {
         let mut b = s.into_bytes();
         for _ in 0..below(4) {
             if b.is_empty() {
@@ -644,7 +644,7 @@ fn nonsense_from_the_server_does_no_harm() {
     };
     kinetio::block_on(async move {
         let rounds: usize = std::env::var("MAILO_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000) / 100;
-        let garble = Rc::new(RefCell::new(move |s: Option<String>| s.and_then(&mut garble)));
+        let garble = Rc::new(RefCell::new(move |s: Option<String>| s.and_then(garble)));
         let g = Rc::clone(&garble);
         let i = script(IMAP, move |_, line| {
             let r = match line {
