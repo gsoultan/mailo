@@ -100,6 +100,7 @@ pub fn classify(s: &[u8]) -> Classes {
 }
 
 #[inline(always)]
+#[cfg_attr(not(target_arch = "x86_64"), allow(unused_variables))]
 fn classify_at(level: u8, s: &[u8]) -> Classes {
     let s = s.get(..64).unwrap_or(s);
     #[cfg(all(target_arch = "x86_64", mailo_avx512))]
@@ -148,6 +149,7 @@ pub fn append_plain_header(name: &[u8], value: &[u8], out: &mut Vec<u8>) -> bool
 }
 
 #[inline(always)]
+#[cfg_attr(not(target_arch = "x86_64"), allow(unused_variables))]
 fn append_plain_header_at(level: u8, name: &[u8], value: &[u8], out: &mut Vec<u8>) -> bool {
     #[cfg(all(target_arch = "x86_64", mailo_avx512))]
     if level >= crate::simd::AVX512 {
@@ -203,6 +205,7 @@ pub fn append_plain(text: &[u8], out: &mut Vec<u8>) -> bool {
 }
 
 #[inline(always)]
+#[cfg_attr(not(target_arch = "x86_64"), allow(unused_variables))]
 fn append_plain_at(level: u8, text: &[u8], out: &mut Vec<u8>) -> bool {
     #[cfg(all(target_arch = "x86_64", mailo_avx512))]
     if text.len() <= 64 && level >= crate::simd::AVX512 {
@@ -230,6 +233,7 @@ pub fn scan_line(s: &[u8]) -> (usize, usize) {
 }
 
 #[inline(always)]
+#[cfg_attr(not(target_arch = "x86_64"), allow(unused_variables))]
 fn scan_line_at(level: u8, s: &[u8]) -> (usize, usize) {
     #[cfg(all(target_arch = "x86_64", mailo_avx512))]
     if level >= crate::simd::AVX512 {
@@ -253,6 +257,7 @@ pub fn lf_and_colon_masks(s: &[u8]) -> (u64, u64) {
 }
 
 #[inline(always)]
+#[cfg_attr(not(target_arch = "x86_64"), allow(unused_variables))]
 fn lf_and_colon_masks_at(level: u8, s: &[u8]) -> (u64, u64) {
     #[cfg(all(target_arch = "x86_64", mailo_avx512))]
     if level >= crate::simd::AVX512 {
@@ -284,6 +289,7 @@ pub fn printable_str(s: &[u8]) -> Option<&str> {
 }
 
 #[inline(always)]
+#[cfg_attr(not(target_arch = "x86_64"), allow(unused_variables))]
 fn printable_str_at(level: u8, s: &[u8]) -> Option<&str> {
     #[cfg(all(target_arch = "x86_64", mailo_avx512))]
     if level >= crate::simd::AVX512 {
@@ -309,6 +315,7 @@ pub fn find_lf_dashes(s: &[u8]) -> Option<usize> {
 }
 
 #[inline(always)]
+#[cfg_attr(not(target_arch = "x86_64"), allow(unused_variables))]
 fn find_lf_dashes_at(level: u8, s: &[u8]) -> Option<usize> {
     #[cfg(all(target_arch = "x86_64", mailo_avx512))]
     if level >= crate::simd::AVX512 {
