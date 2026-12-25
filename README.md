@@ -103,16 +103,15 @@ cfg.tls = Some(kinetio_http_tls::ClientConfig::from_rustls(rustls));
 | `mailo-url` | mailo's own URL parser (RFC 3986) and printer. It accepts and prints what Go 1.27's `net/url` does, checked against Go's output. `no_std` |
 | `mailo-html` | Outlook-compatible HTML as gsmail's `outlook` package builds it (the conversion panmail runs on every HTML body, plus the MSO builders) and gsmail's `IsHTML`, checked against gsmail's output. `no_std` |
 | `mailo-receive` | One `Receiver` trait for IMAP and POP3: the newest messages, search, waiting for new mail with reconnects, flags, moving and deleting. Reads into a reused batch with a limit on its size |
-| `mailo-compose` | Message bodies from Go templates, HTML and text told apart, with Outlook's fixes. Loads templates over HTTPS (public addresses only, limits on time and size) or from Amazon S3 |
+| `mailo-compose` | Message bodies from Go templates, with functions of your own, HTML and text told apart, with Outlook's fixes. Loads templates over HTTPS (public addresses only, limits on time and size) or from Amazon S3 |
 | `mailo-send` | What sits above a transport: one `Sender` trait for SMTP and the provider APIs, the shared retry loop, failover, rate limiting, logging, OAuth token caching, your own functions around a send, a suppression list that learns from bounces and complaints, RFC 8058 one-click unsubscribe, and a background worker with a bounded queue |
 | `mailo-health` | Looks up a sending domain's MX, SPF, DKIM and DMARC records and says what is wrong with them. Checks recipient addresses: syntax, disposable domains, whether the domain takes mail and whether the mailbox exists |
 | `mailo-observe` | Tracing and metrics hooks for sending and receiving, and built-in counters and histograms. Sees counts only, never addresses or content |
 | `mailo-test` | For tests: a recording sender, an inbox in memory, fake SMTP, IMAP, POP3 and HTTP servers, and the conformance suite every mailo sender passes |
 | `mailo` | Re-exports the core crates and the clients. SMTP, IMAP, POP3 and the sending and receiving layers sit behind the `smtp`, `imap`, `pop3`, `send` and `receive` features, on by default; the provider senders (SendGrid, Mailgun, Postmark, SES) behind `providers`, the domain checks behind `health` and the metrics hooks behind `observe`, off by default. `bounce`, `webhook`, `template`, `compose` (with `compose-url` and `compose-s3`), `html` and `url` add the crates of those names, off by default |
 
-`mailo-send`, `mailo-receive`, `mailo-compose`, `mailo-health`, `mailo-observe` and `mailo-test` are built but not
-published yet. `mailo-sasl` is a placeholder for a later phase and is not
-published; its doc comment gives its scope.
+`mailo-sasl` is a placeholder for a later phase and is not published; its
+doc comment gives its scope.
 
 Outside dependencies: `aws-lc-rs` for RSA, Ed25519, SHA-256 and random
 numbers, and, for everything that uses the network, the kinetio runtime and `kinetio-http-tls`
