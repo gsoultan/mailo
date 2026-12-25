@@ -7,8 +7,12 @@
 
 extern crate alloc;
 
+mod ip;
+
 use alloc::vec::Vec;
 use mailo_codec::words;
+
+pub use ip::is_public_ip;
 
 /// Why an address was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

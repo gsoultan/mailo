@@ -183,7 +183,9 @@ version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "kinetio",
+ "mailo-addr",
  "mailo-dkim",
+ "mailo-smtp",
 ]
 
 [[package]]
@@ -317,6 +319,7 @@ dependencies = [
  "mailo-aws",
  "mailo-codec",
  "mailo-dkim",
+ "mailo-health",
  "mailo-imap",
  "mailo-mime",
  "mailo-pop3",

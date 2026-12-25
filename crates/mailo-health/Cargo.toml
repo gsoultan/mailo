@@ -1,6 +1,6 @@
 [package]
 name = "mailo-health"
-description = "Domain health checks for senders: MX, SPF, DKIM and DMARC records looked up and validated, and the published DKIM key compared with the signing key."
+description = "Domain health checks for senders: MX, SPF, DKIM and DMARC records looked up and validated, and the published DKIM key compared with the signing key. Recipient address validation too."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,17 @@ categories.workspace = true
 
 [dependencies]
 kinetio.workspace = true
+mailo-addr = { workspace = true, optional = true }
 mailo-dkim.workspace = true
+mailo-smtp = { workspace = true, optional = true }
+
+[features]
+default = []
+## `Probe`: ask the recipient's mail server whether the mailbox exists.
+probe = ["dep:mailo-addr", "dep:mailo-smtp"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [dev-dependencies]
 aws-lc-rs.workspace = true

@@ -1,4 +1,5 @@
-//! Is a domain set up to send mail that is believed?
+//! Is a domain set up to send mail that is believed, and is an address worth
+//! sending to?
 //!
 //! [`Checker`] looks up a domain's MX, SPF, DMARC and DKIM records and says
 //! whether each is there and valid. [`Checker::dkim_key`] goes further: it
@@ -21,14 +22,20 @@
 //!
 //! The record parsers ([`check_spf`], [`check_dmarc`], [`check_dkim`]) do
 //! no I/O. They read one record each; they do not follow SPF includes.
+//!
+//! [`Validator`] judges a recipient's address: its form, whether it is a
+//! throwaway one, and if asked, whether its domain takes mail and its
+//! mailbox exists.
 #![forbid(unsafe_code)]
 
 mod records;
+mod validate;
 
 use std::borrow::Cow;
 use std::fmt;
 use std::future::{Future, poll_fn};
 use std::io;
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::task::Poll;
 
@@ -36,6 +43,9 @@ use kinetio::net::{Mx, Resolver, Txt};
 use mailo_dkim::PrivateKey;
 
 pub use records::{check_dkim, check_dmarc, check_spf, dkim_key};
+#[cfg(feature = "probe")]
+pub use validate::Probe;
+pub use validate::{AddressError, DISPOSABLE_DOMAINS, Validator, is_disposable, is_valid_address};
 
 /// The outcome of one check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -128,8 +138,8 @@ pub trait Dns {
     async fn mx(&self, domain: &str) -> io::Result<Vec<Mx>>;
     /// TXT records.
     async fn txt(&self, name: &str) -> io::Result<Vec<Txt>>;
-    /// Whether the name has an IP address.
-    async fn has_address(&self, name: &str) -> io::Result<bool>;
+    /// The name's IP addresses; none if it does not exist.
+    async fn addresses(&self, name: &str) -> io::Result<Vec<IpAddr>>;
 }
 
 impl Dns for Resolver {
@@ -139,10 +149,10 @@ impl Dns for Resolver {
     async fn txt(&self, name: &str) -> io::Result<Vec<Txt>> {
         self.lookup_txt(name).await
     }
-    async fn has_address(&self, name: &str) -> io::Result<bool> {
+    async fn addresses(&self, name: &str) -> io::Result<Vec<IpAddr>> {
         match self.lookup_host(name, 25).await {
-            Ok(a) => Ok(!a.is_empty()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Ok(a) => Ok(a.iter().map(|a| a.ip()).collect()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(e),
         }
     }
@@ -206,9 +216,9 @@ impl<D: Dns> Checker<D> {
         if !itself {
             return Check::new(Status::Valid, record, "");
         }
-        match self.dns.has_address(domain).await {
-            Ok(true) => Check::new(Status::Valid, record, "mail goes to the domain's own address"),
-            Ok(false) => Check::missing("no MX records, and the domain has no address"),
+        match self.dns.addresses(domain).await {
+            Ok(a) if !a.is_empty() => Check::new(Status::Valid, record, "mail goes to the domain's own address"),
+            Ok(_) => Check::missing("no MX records, and the domain has no address"),
             Err(e) => unknown(&e),
         }
     }
