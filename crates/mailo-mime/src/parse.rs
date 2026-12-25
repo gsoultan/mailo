@@ -63,6 +63,10 @@ pub struct Fields<'a> {
     pub encoding: Option<&'a [u8]>,
     /// `Content-ID`.
     pub content_id: Option<&'a [u8]>,
+    /// `Message-ID`.
+    pub message_id: Option<&'a [u8]>,
+    /// `Date`.
+    pub date: Option<&'a [u8]>,
 }
 
 impl<'a> Fields<'a> {
@@ -71,9 +75,11 @@ impl<'a> Fields<'a> {
         let slot = match n.len() {
             2 if n.eq_ignore_ascii_case(b"to") => &mut self.to,
             2 if n.eq_ignore_ascii_case(b"cc") => &mut self.cc,
+            4 if n.eq_ignore_ascii_case(b"date") => &mut self.date,
             4 if n.eq_ignore_ascii_case(b"from") => &mut self.from,
             7 if n.eq_ignore_ascii_case(b"subject") => &mut self.subject,
             8 if n.eq_ignore_ascii_case(b"reply-to") => &mut self.reply_to,
+            10 if n.eq_ignore_ascii_case(b"message-id") => &mut self.message_id,
             10 if n.eq_ignore_ascii_case(b"content-id") => &mut self.content_id,
             12 if n.eq_ignore_ascii_case(b"content-type") => &mut self.content_type,
             19 if n.eq_ignore_ascii_case(b"content-disposition") => &mut self.disposition,
@@ -317,6 +323,19 @@ impl<'a> Message<'a> {
         self.headers().flatten().find(|h| h.name.eq_ignore_ascii_case(name.as_bytes())).map(|h| h.value)
     }
 
+    /// The first field called `name` as text: encoded words decoded, folds
+    /// and control characters removed. Safe to log or to copy into another
+    /// message, whoever wrote it.
+    pub fn header_text(&self, name: &str) -> Option<String> {
+        let mut out = Vec::new();
+        words::decode_header(self.header(name)?, &mut out, &mut Vec::new());
+        sanitize_tail(&mut out, 0);
+        Some(match String::from_utf8(out) {
+            Ok(s) => s,
+            Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+        })
+    }
+
     /// `Content-Type`, defaulting to `text/plain`.
     pub fn content_type(&self) -> ContentType<'a> {
         content_type_of(self.header("content-type"))
@@ -537,6 +556,8 @@ pub struct Extracted {
     from: Range<usize>,
     subject: Range<usize>,
     reply_to: Range<usize>,
+    message_id: Range<usize>,
+    date: Range<usize>,
     to: Vec<(Range<usize>, Range<usize>)>,
     cc: Vec<(Range<usize>, Range<usize>)>,
     body_text: Option<Range<usize>>,
@@ -594,6 +615,8 @@ impl Extracted {
         self.from = self.decoded(f.from);
         self.subject = self.decoded(f.subject);
         self.reply_to = self.decoded(f.reply_to);
+        self.message_id = self.plain(f.message_id);
+        self.date = self.plain(f.date);
         let mut to = core::mem::take(&mut self.to);
         self.addresses(f.to, &mut to);
         self.to = to;
@@ -609,6 +632,14 @@ impl Extracted {
             words::decode_header(v, &mut self.text, &mut self.scratch);
             sanitize_tail(&mut self.text, start);
         }
+        start..self.text.len()
+    }
+
+    /// A field that holds no encoded words.
+    fn plain(&mut self, v: Option<&[u8]>) -> Range<usize> {
+        let start = self.text.len();
+        push_utf8(v.unwrap_or_default(), &mut self.text);
+        sanitize_tail(&mut self.text, start);
         start..self.text.len()
     }
 
@@ -716,6 +747,21 @@ impl Extracted {
     /// `Reply-To`, decoded.
     pub fn reply_to(&self) -> &str {
         str_of(&self.text, &self.reply_to)
+    }
+
+    /// `Message-ID` without its angle brackets; empty if there is none.
+    ///
+    /// The sender chose it. It is good for threading and for skipping
+    /// duplicates, and no basis for a security decision.
+    pub fn message_id(&self) -> &str {
+        let id = str_of(&self.text, &self.message_id).trim();
+        let id = id.strip_prefix('<').unwrap_or(id);
+        id.strip_suffix('>').unwrap_or(id).trim()
+    }
+
+    /// `Date`, as written.
+    pub fn date(&self) -> &str {
+        str_of(&self.text, &self.date)
     }
 
     /// `To` recipients as (name, address).
