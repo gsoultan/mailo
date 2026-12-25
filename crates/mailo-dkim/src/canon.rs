@@ -72,10 +72,55 @@ fn is_wsp(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
 
+/// Whether every line of `body` is already canonical: CRLF line ends
+/// throughout, and for relaxed no tab, no run of spaces and no space at a
+/// line end. Looks at pairs of neighbouring bytes with no branches, a block
+/// at a time, so the compiler vectorises it.
+fn is_canonical(canon: Canon, body: &[u8]) -> bool {
+    const BLOCK: usize = 1024;
+    let relaxed = u8::from(canon == Canon::Relaxed);
+    // The first byte has no left neighbour; the last two must be CRLF.
+    if !body.ends_with(b"\r\n") || body.starts_with(b"\n") || (relaxed == 1 && body.starts_with(b"\t")) {
+        return false;
+    }
+    let mut at = 0;
+    while let Some(rest) = body.get(at..).filter(|r| r.len() > 1) {
+        let block = rest.get(..=BLOCK).unwrap_or(rest);
+        let right = block.get(1..).unwrap_or_default();
+        let mut bad = 0u8;
+        for (&a, &b) in block.iter().zip(right) {
+            let space = u8::from(a == b' ') & (u8::from(b == b' ') | u8::from(b == b'\r'));
+            bad |= (u8::from(b == b'\n') & u8::from(a != b'\r')) | (relaxed & (space | u8::from(b == b'\t')));
+        }
+        if bad != 0 {
+            return false;
+        }
+        at += BLOCK;
+    }
+    true
+}
+
 /// Canonicalize a body into `sink`. Runs of lines that are already
 /// canonical are passed straight from `body`, so a typical (base64) body is
 /// hashed with no copying.
 pub(crate) fn body<S: Sink>(canon: Canon, body: &[u8], sink: &mut S) {
+    // The usual case: only trailing empty lines to drop, then one hash
+    // update over the message itself.
+    if is_canonical(canon, body) {
+        let mut text = body;
+        while let Some(t) = text.strip_suffix(b"\r\n").filter(|t| t.ends_with(b"\r\n")) {
+            text = t;
+        }
+        if text != b"\r\n" || canon == Canon::Simple {
+            sink.put(text);
+        }
+        return;
+    }
+    by_line(canon, body, sink);
+}
+
+/// [`body`] one line at a time, for any input.
+fn by_line<S: Sink>(canon: Canon, body: &[u8], sink: &mut S) {
     let mut pos = 0usize;
     let mut run_start = 0usize;
     let mut run_end = 0usize;
@@ -250,6 +295,36 @@ mod tests {
         assert_eq!(h, b"a:X");
         header(Canon::Relaxed, b"B : Y\t\r\n\tZ  ", &mut h);
         assert_eq!(h, b"b:Y Z");
+    }
+
+    /// The whole-body path and the line-by-line one give the same bytes.
+    #[test]
+    fn both_paths_agree() {
+        let mut x = 0x5151_dead_beef_0001u64;
+        let pieces: [&[u8]; 12] =
+            [b"\r\n", b"\r\n", b"word", b"word", b" ", b"\t", b"\n", b"\r", b"line of text\r\n", b".", b"  ", b"a b"];
+        let mut whole = 0;
+        for i in 0..60_000usize {
+            let mut m = Vec::new();
+            // Every other input sticks to pieces that are mostly canonical.
+            let kinds = if i % 2 == 0 { pieces.len() } else { 4 };
+            for _ in 0..i % 9 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                m.extend_from_slice(pieces[(x >> 32) as usize % kinds]);
+            }
+            if i % 7 == 0 {
+                m = [vec![b'z'; 1020], m].concat();
+            }
+            for c in [Canon::Relaxed, Canon::Simple] {
+                whole += usize::from(is_canonical(c, &m));
+                let mut slow = V(Vec::new());
+                by_line(c, &m, &mut slow);
+                assert_eq!(b(c, &m), slow.0, "{c:?} {:?}", String::from_utf8_lossy(&m));
+            }
+        }
+        assert!(whole > 5_000, "{whole}");
     }
 
     #[test]

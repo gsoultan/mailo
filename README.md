@@ -99,8 +99,8 @@ cfg.tls = Some(kinetio_http_tls::ClientConfig::from_rustls(rustls));
 | `mailo-aws` | AWS SigV4 signing and the AWS default credential chain (environment, profiles, `credential_process`, assume-role, web identity, ECS/EKS, EC2 IMDSv2) without the AWS SDK |
 | `mailo-bounce` | Bounce (RFC 3464 DSN) and complaint (RFC 5965 ARF) reports read from raw messages, with gsmail's hard/soft rule |
 | `mailo-webhook` | SES (via SNS), SendGrid, Mailgun and Postmark webhook events, and each provider's signature check, with no allocation once warm |
-| `mailo-template` | Handlebars that renders exactly as panmail's raymond does, checked case by case against raymond's own output; panmail's `.Format`/`.In` date helpers on a port of Go's time formatting, parsing and zone database; Go's `text/template` and `html/template` (contextual autoescaping) checked against Go's output; `Renderer`, panmail's `Render` routing and cache |
-| `mailo-url` | URL parsing and printing exactly as Go 1.27's `net/url` does, checked against Go's output. `no_std` |
+| `mailo-template` | mailo's own template engines: Handlebars, and the template language of Go's `text/template` and `html/template` (escaping each value for its place in the page) with custom functions; the output is checked case by case against what panmail renders today. Also dates by Go layout with a zone database, panmail's `.Format`/`.In` helpers, and `Renderer`, panmail's `Render` routing and cache |
+| `mailo-url` | mailo's own URL parser (RFC 3986) and printer. It accepts and prints what Go 1.27's `net/url` does, checked against Go's output. `no_std` |
 | `mailo-html` | Outlook-compatible HTML as gsmail's `outlook` package builds it (the conversion panmail runs on every HTML body, plus the MSO builders) and gsmail's `IsHTML`, checked against gsmail's output. `no_std` |
 | `mailo-receive` | One `Receiver` trait for IMAP and POP3: the newest messages, search, waiting for new mail with reconnects, flags, moving and deleting. Reads into a reused batch with a limit on its size |
 | `mailo-compose` | Message bodies from Go templates, HTML and text told apart, with Outlook's fixes. Loads templates over HTTPS (public addresses only, limits on time and size) or from Amazon S3 |
@@ -122,7 +122,8 @@ numbers, and, for everything that uses the network, the kinetio runtime and `kin
 
 - Rust 2024 edition. The minimum supported Rust version is 1.85, and CI tests it.
 
-- No `unsafe` (`#![forbid(unsafe_code)]` in every crate).
+- `unsafe` only in three vector-code modules of `mailo-codec`. Every other
+  crate has `#![forbid(unsafe_code)]`.
 - No `unwrap`, `expect`, `panic!` or slice indexing outside tests. Clippy
   denies them.
 - Rendering and parsing allocate nothing once their buffers are warm. Tests
@@ -150,9 +151,13 @@ let raw = r.render(&Email {
 
 ## Benchmarks
 
-See [bench/RESULTS.md](bench/RESULTS.md). Against gsmail, mailo is 5x to
-19x faster, with zero allocations per message. It is also faster than
-lettre, mail-builder and mail-auth in every case measured.
+See [bench/RESULTS.md](bench/RESULTS.md). On a CPU with AVX-512
+VBMI, mailo renders small and medium messages 51x to 67x faster than gsmail,
+parses 46x to 49x faster and encodes large bodies 34x to 40x faster, with
+zero allocations per message. On CPUs with only AVX2, 1 KB messages, parsing
+and addresses are 36x to 48x faster, 4 KB messages 21x and large bodies 12x.
+RSA DKIM signing is 5x faster, limited by the signature itself. It is also
+faster than lettre, mail-builder and mail-auth in every case measured.
 
 ## Checks
 

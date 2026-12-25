@@ -3,7 +3,10 @@
 use core::ops::Range;
 
 use mailo_addr as addr;
-use mailo_codec::{DecodeError, base64_decode, find, find_byte, qp_decode, words};
+use mailo_codec::{
+    DecodeError, append_plain, base64_decode, find_byte, find_lf_dashes, lf_and_colon_masks, printable_str, qp_decode,
+    scan_line, words,
+};
 
 /// Deepest multipart nesting [`Extracted`] follows. Deeper parts are
 /// skipped, so a hostile message can't exhaust the stack.
@@ -72,18 +75,19 @@ pub struct Fields<'a> {
 impl<'a> Fields<'a> {
     fn set(&mut self, h: Header<'a>) {
         let n = h.name;
+        // The length picks the only candidates.
         let slot = match n.len() {
-            2 if n.eq_ignore_ascii_case(b"to") => &mut self.to,
-            2 if n.eq_ignore_ascii_case(b"cc") => &mut self.cc,
-            4 if n.eq_ignore_ascii_case(b"date") => &mut self.date,
-            4 if n.eq_ignore_ascii_case(b"from") => &mut self.from,
-            7 if n.eq_ignore_ascii_case(b"subject") => &mut self.subject,
-            8 if n.eq_ignore_ascii_case(b"reply-to") => &mut self.reply_to,
-            10 if n.eq_ignore_ascii_case(b"message-id") => &mut self.message_id,
-            10 if n.eq_ignore_ascii_case(b"content-id") => &mut self.content_id,
-            12 if n.eq_ignore_ascii_case(b"content-type") => &mut self.content_type,
-            19 if n.eq_ignore_ascii_case(b"content-disposition") => &mut self.disposition,
-            25 if n.eq_ignore_ascii_case(b"content-transfer-encoding") => &mut self.encoding,
+            2 if is_name(n, b"to") => &mut self.to,
+            2 if is_name(n, b"cc") => &mut self.cc,
+            4 if is_name(n, b"date") => &mut self.date,
+            4 if is_name(n, b"from") => &mut self.from,
+            7 if is_name(n, b"subject") => &mut self.subject,
+            8 if is_name(n, b"reply-to") => &mut self.reply_to,
+            10 if is_name(n, b"message-id") => &mut self.message_id,
+            10 if is_name(n, b"content-id") => &mut self.content_id,
+            12 if is_name(n, b"content-type") => &mut self.content_type,
+            19 if is_name(n, b"content-disposition") => &mut self.disposition,
+            25 if is_name(n, b"content-transfer-encoding") => &mut self.encoding,
             _ => return,
         };
         if slot.is_none() {
@@ -102,6 +106,19 @@ impl<'a> Fields<'a> {
     }
 }
 
+/// Whether `name` is `lower` (given in lowercase) in any case. The fixed
+/// length lets this compile to a few word compares.
+#[inline(always)]
+fn is_name<const N: usize>(name: &[u8], lower: &[u8; N]) -> bool {
+    let Ok(name) = <&[u8; N]>::try_from(name) else { return false };
+    let mut diff = 0u8;
+    for (&c, &l) in name.iter().zip(lower) {
+        // Only letters fold; anything else must match exactly.
+        diff |= (c | if l.is_ascii_lowercase() { 0x20 } else { 0 }) ^ l;
+    }
+    diff == 0
+}
+
 fn content_type_of(v: Option<&[u8]>) -> ContentType<'_> {
     match v {
         Some(v) if !v.is_empty() => ContentType::parse(v),
@@ -111,7 +128,7 @@ fn content_type_of(v: Option<&[u8]>) -> ContentType<'_> {
 
 fn encoding_of(v: Option<&[u8]>) -> Encoding {
     match v.map(trim) {
-        Some(v) if v.eq_ignore_ascii_case(b"base64") => Encoding::Base64,
+        Some(v) if is_name(v, b"base64") => Encoding::Base64,
         Some(v) if v.eq_ignore_ascii_case(b"quoted-printable") => Encoding::QuotedPrintable,
         _ => Encoding::Identity,
     }
@@ -142,35 +159,111 @@ fn line(s: &[u8]) -> (usize, usize) {
 
 /// Split `raw` into header block and body.
 pub fn parse(raw: &[u8]) -> Result<Message<'_>, ParseError> {
-    let (first_len, first_content) = line(raw);
-    if first_content > 0 && find_byte(b':', raw.get(..first_content).unwrap_or_default()).is_none() {
-        return Err(ParseError::NotAMessage);
-    }
-    if raw.first().is_some_and(|c| *c == b' ' || *c == b'\t') {
-        return Err(ParseError::NotAMessage);
-    }
-    let _ = first_len;
+    check_start(raw)?;
     Ok(split(raw))
+}
+
+/// Refuse input whose first line is not a header field.
+fn check_start(raw: &[u8]) -> Result<(), ParseError> {
+    let (end, colon) = scan_line(raw);
+    let blank = matches!(raw.get(..end), Some(b"" | b"\r")) && end < raw.len() || raw.is_empty();
+    if colon >= end && !blank || matches!(raw.first(), Some(b' ' | b'\t')) {
+        return Err(ParseError::NotAMessage);
+    }
+    Ok(())
 }
 
 /// Split without checks: used for parts, where an empty header block is
 /// legal.
 fn split(raw: &[u8]) -> Message<'_> {
-    let mut pos = 0usize;
-    loop {
-        let rest = raw.get(pos..).unwrap_or_default();
-        if rest.is_empty() {
-            return Message { header: raw, body: &[] };
-        }
-        let (len, content) = line(rest);
-        if content == 0 {
-            return Message {
-                header: raw.get(..pos).unwrap_or_default(),
-                body: raw.get(pos + len..).unwrap_or_default(),
-            };
-        }
-        pos += len;
+    let (end, body) = scan_fields(raw, |_| ());
+    Message { header: raw.get(..end).unwrap_or_default(), body: raw.get(body..).unwrap_or_default() }
+}
+
+/// Walks the lines of a text, looking at 64 bytes at a time. Finding the
+/// next line is a couple of bit operations, so one line's scan does not
+/// wait for the one before it.
+struct Lines<'a> {
+    s: &'a [u8],
+    /// Where the current window starts.
+    base: usize,
+    /// LFs and colons not passed yet, relative to `base`.
+    lf: u64,
+    colon: u64,
+}
+
+impl<'a> Lines<'a> {
+    #[inline]
+    fn new(s: &'a [u8]) -> Lines<'a> {
+        let (lf, colon) = lf_and_colon_masks(s);
+        Lines { s, base: 0, lf, colon }
     }
+
+    /// Where the next line ends (its LF, or the end of the text), and its
+    /// first colon (`usize::MAX` if it has none).
+    #[inline(always)]
+    fn next_line(&mut self) -> (usize, usize) {
+        let mut colon = usize::MAX;
+        loop {
+            // Everything up to and including the first LF, or all bits.
+            let upto = self.lf ^ self.lf.wrapping_sub(1);
+            let here = self.colon & upto;
+            if here != 0 && colon == usize::MAX {
+                colon = self.base + here.trailing_zeros() as usize;
+            }
+            if self.lf != 0 {
+                let end = self.base + self.lf.trailing_zeros() as usize;
+                self.lf &= self.lf - 1;
+                self.colon &= !upto;
+                return (end, colon);
+            }
+            self.base += 64;
+            let Some(rest) = self.s.get(self.base..) else { return (self.s.len(), colon) };
+            (self.lf, self.colon) = lf_and_colon_masks(rest);
+        }
+    }
+}
+
+/// Hand every header field of `raw` to `each`; lines without a colon are
+/// skipped. Returns where the header block ends and where the body starts
+/// (after the blank line).
+#[inline]
+fn scan_fields<'a>(raw: &'a [u8], mut each: impl FnMut(Header<'a>)) -> (usize, usize) {
+    let mut lines = Lines::new(raw);
+    let mut at = 0;
+    loop {
+        match raw.get(at..) {
+            None | Some([]) => return (raw.len(), raw.len()),
+            Some([b'\n', ..]) => return (at, at + 1),
+            Some([b'\r', b'\n', ..]) => return (at, at + 2),
+            _ => {}
+        }
+        let (mut end, mut colon) = lines.next_line();
+        while let Some(b' ' | b'\t') = raw.get(end + 1) {
+            let (e, c) = lines.next_line();
+            colon = colon.min(c);
+            end = e;
+        }
+        if let Some(h) = field_at(raw, at, colon, end) {
+            each(h);
+        }
+        at = end + 1;
+    }
+}
+
+/// The field in `s[from..end]` with its first colon at `colon`, if any.
+#[inline(always)]
+fn field_at(s: &[u8], from: usize, colon: usize, end: usize) -> Option<Header<'_>> {
+    // `trim` also takes the CR before the final LF off the value.
+    let value = trim(s.get(colon.checked_add(1)?..end)?);
+    Some(Header { name: trim_end(s.get(from..colon)?), value })
+}
+
+/// Collect the common fields of `raw` and return its body. Fills `f` in
+/// place: it is large enough for copies to show up in profiles.
+fn read_fields<'a>(raw: &'a [u8], f: &mut Fields<'a>) -> &'a [u8] {
+    let (_, body) = scan_fields(raw, |h| f.set(h));
+    raw.get(body..).unwrap_or_default()
 }
 
 /// Iterator over the fields of a header block.
@@ -188,25 +281,15 @@ impl<'a> Iterator for Headers<'a> {
             return None;
         }
         // The field runs until a line that doesn't start with whitespace.
-        let mut end = 0usize;
-        let mut content_end;
-        loop {
-            let (len, content) = line(s.get(end..).unwrap_or_default());
-            content_end = end + content;
-            end += len;
-            match s.get(end) {
-                Some(b' ' | b'\t') => continue,
-                _ => break,
-            }
+        let mut lines = Lines::new(s);
+        let (mut end, mut colon) = lines.next_line();
+        while let Some(b' ' | b'\t') = s.get(end + 1) {
+            let (e, c) = lines.next_line();
+            colon = colon.min(c);
+            end = e;
         }
-        self.rest = s.get(end..).unwrap_or_default();
-        let field = s.get(..content_end).unwrap_or_default();
-        let Some(colon) = find_byte(b':', field) else {
-            return Some(Err(ParseError::MalformedHeader));
-        };
-        let name = trim_end(field.get(..colon).unwrap_or_default());
-        let value = trim(field.get(colon + 1..).unwrap_or_default());
-        Some(Ok(Header { name, value }))
+        self.rest = s.get(end + 1..).unwrap_or_default();
+        Some(field_at(s, 0, colon, end).ok_or(ParseError::MalformedHeader))
     }
 }
 
@@ -214,14 +297,31 @@ fn is_ws(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\r' | b'\n')
 }
 
+#[inline]
 fn trim(s: &[u8]) -> &[u8] {
-    let start = s.iter().position(|&c| !is_ws(c)).unwrap_or(s.len());
-    trim_end(s.get(start..).unwrap_or_default())
+    trim_end(trim_start(s))
 }
 
-fn trim_end(s: &[u8]) -> &[u8] {
-    let end = s.iter().rposition(|&c| !is_ws(c)).map_or(0, |i| i + 1);
-    s.get(..end).unwrap_or_default()
+#[inline]
+fn trim_start(mut s: &[u8]) -> &[u8] {
+    while let [c, tail @ ..] = s {
+        if !is_ws(*c) {
+            break;
+        }
+        s = tail;
+    }
+    s
+}
+
+#[inline]
+fn trim_end(mut s: &[u8]) -> &[u8] {
+    while let [head @ .., c] = s {
+        if !is_ws(*c) {
+            break;
+        }
+        s = head;
+    }
+    s
 }
 
 /// A parsed `Content-Type` (or `Content-Disposition`) value.
@@ -233,6 +333,7 @@ pub struct ContentType<'a> {
 }
 
 impl<'a> ContentType<'a> {
+    #[inline]
     fn parse(raw: &'a [u8]) -> ContentType<'a> {
         match find_byte(b';', raw) {
             Some(i) => ContentType {
@@ -250,48 +351,67 @@ impl<'a> ContentType<'a> {
 
     /// Whether this is `multipart/*`.
     pub fn is_multipart(&self) -> bool {
-        self.value.len() > 10 && self.value.get(..10).is_some_and(|p| p.eq_ignore_ascii_case(b"multipart/"))
+        self.value.len() > 10 && self.value.get(..10).is_some_and(|p| is_name(p, b"multipart/"))
     }
 
     /// A parameter's value with surrounding quotes removed (escapes are
     /// kept as written).
     pub fn param(&self, name: &str) -> Option<&'a [u8]> {
-        let mut rest = self.params;
-        while !rest.is_empty() {
-            let r = trim(rest);
-            let eq = find_byte(b'=', r)?;
-            let key = trim(r.get(..eq).unwrap_or_default());
-            let after = trim(r.get(eq + 1..).unwrap_or_default());
-            let (val, next) = if after.first() == Some(&b'"') {
-                let mut i = 1;
-                let mut esc = false;
-                while let Some(&c) = after.get(i) {
-                    if esc {
-                        esc = false;
-                    } else if c == b'\\' {
-                        esc = true;
-                    } else if c == b'"' {
-                        break;
-                    }
-                    i += 1;
-                }
-                let v = after.get(1..i).unwrap_or_default();
-                let tail = after.get(i + 1..).unwrap_or_default();
-                let next = find_byte(b';', tail).map_or(&[][..], |j| tail.get(j + 1..).unwrap_or_default());
-                (v, next)
-            } else {
-                match find_byte(b';', after) {
-                    Some(j) => (trim(after.get(..j).unwrap_or_default()), after.get(j + 1..).unwrap_or_default()),
-                    None => (trim(after), &[][..]),
-                }
-            };
-            if key.eq_ignore_ascii_case(name.as_bytes()) {
-                return Some(val);
-            }
-            rest = next;
-        }
-        None
+        self.params().find(|(k, _)| k.eq_ignore_ascii_case(name.as_bytes())).map(|(_, v)| v)
     }
+
+    /// The parameters in order.
+    #[inline]
+    fn params(&self) -> Params<'a> {
+        Params { rest: self.params }
+    }
+}
+
+/// Iterator over `name=value` parameters, quotes removed.
+struct Params<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Iterator for Params<'a> {
+    type Item = (&'a [u8], &'a [u8]);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.rest.is_empty() {
+            return None;
+        }
+        let r = self.rest;
+        let Some(eq) = find_byte(b'=', r) else {
+            self.rest = &[];
+            return None;
+        };
+        let key = trim(r.get(..eq).unwrap_or_default());
+        let after = trim_start(r.get(eq + 1..).unwrap_or_default());
+        let (val, tail) = if let Some(inner) = after.strip_prefix(b"\"") {
+            let end = quoted_end(inner);
+            (inner.get(..end).unwrap_or_default(), inner.get(end + 1..).unwrap_or_default())
+        } else {
+            let end = find_byte(b';', after).unwrap_or(after.len());
+            (trim_end(after.get(..end).unwrap_or_default()), after.get(end..).unwrap_or_default())
+        };
+        self.rest = find_byte(b';', tail).map_or(&[][..], |j| tail.get(j + 1..).unwrap_or_default());
+        Some((key, val))
+    }
+}
+
+/// Length of a quoted string's content: up to the first unescaped quote.
+fn quoted_end(s: &[u8]) -> usize {
+    let mut esc = false;
+    for (i, &c) in s.iter().enumerate() {
+        if esc {
+            esc = false;
+        } else if c == b'\\' {
+            esc = true;
+        } else if c == b'"' {
+            return i;
+        }
+    }
+    s.len()
 }
 
 /// Body transfer encodings.
@@ -300,6 +420,22 @@ enum Encoding {
     Base64,
     QuotedPrintable,
     Identity,
+}
+
+impl Encoding {
+    fn decode(self, body: &[u8], out: &mut Vec<u8>) -> Result<(), ParseError> {
+        match self {
+            Encoding::Base64 => base64_decode(body, out).map_err(ParseError::Decode),
+            Encoding::QuotedPrintable => {
+                qp_decode(body, out);
+                Ok(())
+            }
+            Encoding::Identity => {
+                out.extend_from_slice(body);
+                Ok(())
+            }
+        }
+    }
 }
 
 impl<'a> Message<'a> {
@@ -358,31 +494,12 @@ impl<'a> Message<'a> {
 
     /// Append the body with its transfer encoding removed.
     pub fn decode_body(&self, out: &mut Vec<u8>) -> Result<(), ParseError> {
-        self.decode_body_with(encoding_of(self.header("content-transfer-encoding")), out)
-    }
-
-    fn decode_body_with(&self, enc: Encoding, out: &mut Vec<u8>) -> Result<(), ParseError> {
-        match enc {
-            Encoding::Base64 => base64_decode(self.body, out).map_err(ParseError::Decode),
-            Encoding::QuotedPrintable => {
-                qp_decode(self.body, out);
-                Ok(())
-            }
-            Encoding::Identity => {
-                out.extend_from_slice(self.body);
-                Ok(())
-            }
-        }
+        encoding_of(self.header("content-transfer-encoding")).decode(self.body, out)
     }
 
     /// The parts of a multipart body. Empty for other types.
     pub fn parts(&self) -> Parts<'a> {
-        let ct = self.content_type();
-        let boundary = if ct.is_multipart() { ct.param("boundary").unwrap_or_default() } else { &[] };
-        if boundary.is_empty() || boundary.len() > 200 {
-            return Parts { rest: &[], boundary: &[], started: true };
-        }
-        Parts { rest: self.body, boundary, started: false }
+        Parts::of(self.content_type(), self.body)
     }
 
     /// Append the part's file name: `Content-Disposition` `filename*`
@@ -400,18 +517,50 @@ fn filename_of(
     scratch: &mut Vec<u8>,
     scratch2: &mut Vec<u8>,
 ) -> bool {
-    if let Some(v) = disp.and_then(|d| d.param("filename*")) {
-        rfc2231_decode(v, out);
-        return true;
-    }
-    let plain = disp.and_then(|d| d.param("filename")).or_else(|| ct.param("name"));
-    match plain {
-        Some(v) => {
-            unescape_into(v, scratch);
-            words::decode_header(scratch, out, scratch2);
-            true
+    let name = FileName::find(disp, ct);
+    name.write(out, scratch, scratch2);
+    !matches!(name, FileName::None)
+}
+
+/// Where a part's file name is, still encoded.
+#[derive(Clone, Copy)]
+enum FileName<'a> {
+    None,
+    /// `filename*=` (RFC 2231).
+    Extended(&'a [u8]),
+    /// `filename=` or `name=`, possibly with encoded-words.
+    Plain(&'a [u8]),
+}
+
+impl<'a> FileName<'a> {
+    #[inline]
+    fn find(disp: Option<ContentType<'a>>, ct: ContentType<'a>) -> FileName<'a> {
+        let mut plain = None;
+        if let Some(d) = disp {
+            for (k, v) in d.params() {
+                match k.len() {
+                    9 if k.eq_ignore_ascii_case(b"filename*") => return FileName::Extended(v),
+                    8 if plain.is_none() && is_name(k, b"filename") => plain = Some(v),
+                    _ => {}
+                }
+            }
         }
-        None => false,
+        if plain.is_none() && !ct.params.is_empty() {
+            plain = ct.param("name");
+        }
+        plain.map_or(FileName::None, FileName::Plain)
+    }
+
+    /// Append the decoded name. An extended one may not be valid UTF-8.
+    fn write(self, out: &mut Vec<u8>, scratch: &mut Vec<u8>, scratch2: &mut Vec<u8>) {
+        match self {
+            FileName::None => {}
+            FileName::Extended(v) => rfc2231_decode(v, out),
+            FileName::Plain(v) => {
+                unescape_into(v, scratch);
+                words::decode_header(scratch, out, scratch2);
+            }
+        }
     }
 }
 
@@ -459,26 +608,61 @@ pub struct Parts<'a> {
 }
 
 impl<'a> Parts<'a> {
+    fn of(ct: ContentType<'a>, body: &'a [u8]) -> Parts<'a> {
+        let boundary = if ct.is_multipart() { ct.param("boundary").unwrap_or_default() } else { &[] };
+        if boundary.is_empty() || boundary.len() > 200 {
+            return Parts { rest: &[], boundary: &[], started: true };
+        }
+        Parts { rest: body, boundary, started: false }
+    }
+
     /// Position of the next delimiter line (`--boundary` at a line start)
     /// in `s`, returning (start of the CRLF before it or of the line, end of
     /// the boundary text).
-    fn next_delim(&self, s: &[u8], from: usize) -> Option<(usize, usize)> {
-        let mut at = from;
-        loop {
-            let i = at + find(self.boundary, s.get(at..)?)?;
-            let dash = i.checked_sub(2);
-            let ok_dashes = dash.and_then(|d| s.get(d..i)) == Some(b"--");
-            if let (true, Some(d)) = (ok_dashes, dash) {
-                if d == 0 {
-                    return Some((0, i + self.boundary.len()));
-                }
-                if s.get(d - 1) == Some(&b'\n') {
-                    let start = if d >= 2 && s.get(d - 2) == Some(&b'\r') { d - 2 } else { d - 1 };
-                    return Some((start, i + self.boundary.len()));
-                }
-            }
-            at = i + 1;
+    fn next_delim(&self, s: &[u8]) -> Option<(usize, usize)> {
+        let here = |at: usize| s.get(at..).is_some_and(|t| t.starts_with(self.boundary));
+        if s.starts_with(b"--") && here(2) {
+            return Some((0, 2 + self.boundary.len()));
         }
+        let mut from = 0;
+        loop {
+            let lf = from + find_lf_dashes(s.get(from..)?)?;
+            if here(lf + 3) {
+                let start = if lf >= 1 && s.get(lf - 1) == Some(&b'\r') { lf - 1 } else { lf };
+                return Some((start, lf + 3 + self.boundary.len()));
+            }
+            from = lf + 1;
+        }
+    }
+
+    /// The next part, not yet split into headers and body.
+    fn next_raw(&mut self) -> Option<&'a [u8]> {
+        if !self.started {
+            self.started = true;
+            let (_, end) = self.next_delim(self.rest)?;
+            self.after_delim(end);
+        }
+        let s = self.rest;
+        if s.is_empty() {
+            return None;
+        }
+        match self.next_delim(s) {
+            Some((start, end)) => {
+                self.after_delim(end);
+                s.get(..start)
+            }
+            None => {
+                // No closing delimiter: the rest is the last part.
+                self.rest = &[];
+                Some(s)
+            }
+        }
+    }
+
+    /// Move past a delimiter line whose boundary text ends at `end`.
+    fn after_delim(&mut self, end: usize) {
+        let tail = self.rest.get(end..).unwrap_or_default();
+        self.rest = if tail.starts_with(b"--") { &[] } else { tail.get(line(tail).0..).unwrap_or_default() };
     }
 }
 
@@ -486,38 +670,7 @@ impl<'a> Iterator for Parts<'a> {
     type Item = Message<'a>;
 
     fn next(&mut self) -> Option<Message<'a>> {
-        let s = self.rest;
-        if !self.started {
-            self.started = true;
-            let (_, end) = self.next_delim(s, 0)?;
-            if s.get(end..end + 2) == Some(b"--") {
-                self.rest = &[];
-                return None;
-            }
-            let (len, _) = line(s.get(end..).unwrap_or_default());
-            self.rest = s.get(end + len..).unwrap_or_default();
-            return self.next();
-        }
-        if s.is_empty() {
-            return None;
-        }
-        match self.next_delim(s, 0) {
-            Some((start, end)) => {
-                let part = s.get(..start).unwrap_or_default();
-                if s.get(end..end + 2) == Some(b"--") {
-                    self.rest = &[];
-                } else {
-                    let (len, _) = line(s.get(end..).unwrap_or_default());
-                    self.rest = s.get(end + len..).unwrap_or_default();
-                }
-                Some(split(part))
-            }
-            None => {
-                // No closing delimiter: the rest is the last part.
-                self.rest = &[];
-                Some(split(s))
-            }
-        }
+        self.next_raw().map(split)
     }
 }
 
@@ -548,6 +701,7 @@ pub struct ExtractedAttachment<'a> {
 /// nothing after warm-up.
 #[derive(Debug, Default)]
 pub struct Extracted {
+    /// Every decoded string, back to back; the ranges below point here.
     text: Vec<u8>,
     data: Vec<u8>,
     scratch: Vec<u8>,
@@ -558,15 +712,16 @@ pub struct Extracted {
     reply_to: Range<usize>,
     message_id: Range<usize>,
     date: Range<usize>,
-    to: Vec<(Range<usize>, Range<usize>)>,
-    cc: Vec<(Range<usize>, Range<usize>)>,
+    to: Vec<NameAndEmail>,
+    cc: Vec<NameAndEmail>,
     body_text: Option<Range<usize>>,
     body_html: Option<Range<usize>>,
     attachments: Vec<AttachmentRange>,
 }
 
 fn str_of<'a>(buf: &'a [u8], r: &Range<usize>) -> &'a str {
-    core::str::from_utf8(buf.get(r.clone()).unwrap_or_default()).unwrap_or("")
+    let b = buf.get(r.clone()).unwrap_or_default();
+    printable_str(b).unwrap_or_else(|| core::str::from_utf8(b).unwrap_or(""))
 }
 
 /// Append `bytes` as valid UTF-8 (invalid sequences become U+FFFD).
@@ -579,9 +734,23 @@ fn push_utf8(bytes: &[u8], out: &mut Vec<u8>) {
     }
 }
 
+/// Append `bytes` as UTF-8 without control characters; returns where.
+#[inline]
+fn push_clean(bytes: &[u8], out: &mut Vec<u8>) -> Range<usize> {
+    let start = out.len();
+    if !append_plain(bytes, out) {
+        push_utf8(bytes, out);
+        sanitize_tail(out, start);
+    }
+    start..out.len()
+}
+
 /// Remove CR/LF and control characters: values extracted from untrusted
 /// mail must not carry a header break to wherever the caller takes them.
 fn sanitize_tail(buf: &mut Vec<u8>, from: usize) {
+    if from == buf.len() {
+        return;
+    }
     let mut w = from;
     for r in from..buf.len() {
         let c = buf.get(r).copied().unwrap_or(b' ');
@@ -593,6 +762,40 @@ fn sanitize_tail(buf: &mut Vec<u8>, from: usize) {
         }
     }
     buf.truncate(w);
+}
+
+type NameAndEmail = (Range<usize>, Range<usize>);
+
+/// Append the names and addresses of the list `v` to `text` and where they
+/// are to `list`.
+fn addresses(
+    v: &[u8],
+    text: &mut Vec<u8>,
+    scratch: &mut Vec<u8>,
+    unfolded: &mut Vec<u8>,
+    list: &mut Vec<NameAndEmail>,
+) {
+    let s = printable_str(v).or_else(|| {
+        // Unfold, then split; names are decoded after splitting (RFC 2047
+        // §5: encoded-words may hold commas).
+        unfolded.clear();
+        unfolded.extend(v.iter().copied().filter(|&c| c != b'\r' && c != b'\n'));
+        core::str::from_utf8(unfolded).ok()
+    });
+    let Some(s) = s else { return };
+    addr::parse_list(s).for_each_valid(|a| {
+        let n0 = text.len();
+        if !a.name.is_empty() {
+            a.name_into(text, scratch);
+            sanitize_tail(text, n0);
+        }
+        let e0 = text.len();
+        // Usually one short masked copy; otherwise any other text.
+        if !append_plain(a.email.as_bytes(), text) {
+            text.extend_from_slice(a.email.as_bytes());
+        }
+        list.push((n0..e0, e0..text.len()));
+    });
 }
 
 impl Extracted {
@@ -610,27 +813,35 @@ impl Extracted {
         self.attachments.clear();
         self.body_text = None;
         self.body_html = None;
-        let m = parse(raw)?;
-        let f = m.fields();
+        self.from = 0..0;
+        self.subject = 0..0;
+        self.reply_to = 0..0;
+        check_start(raw)?;
+        let mut f = Fields::default();
+        let body = read_fields(raw, &mut f);
         self.from = self.decoded(f.from);
         self.subject = self.decoded(f.subject);
         self.reply_to = self.decoded(f.reply_to);
         self.message_id = self.plain(f.message_id);
         self.date = self.plain(f.date);
-        let mut to = core::mem::take(&mut self.to);
-        self.addresses(f.to, &mut to);
-        self.to = to;
-        let mut cc = core::mem::take(&mut self.cc);
-        self.addresses(f.cc, &mut cc);
-        self.cc = cc;
-        self.walk(m, f, 0)
+        if let Some(v) = f.to {
+            addresses(v, &mut self.text, &mut self.scratch, &mut self.scratch2, &mut self.to);
+        }
+        if let Some(v) = f.cc {
+            addresses(v, &mut self.text, &mut self.scratch, &mut self.scratch2, &mut self.cc);
+        }
+        self.walk(body, &f, 0)
     }
 
     fn decoded(&mut self, v: Option<&[u8]>) -> Range<usize> {
         let start = self.text.len();
         if let Some(v) = v {
-            words::decode_header(v, &mut self.text, &mut self.scratch);
-            sanitize_tail(&mut self.text, start);
+            // Printable ASCII is already decoded and holds no controls.
+            // (Values are trimmed, so no trailing space to drop.)
+            if !append_plain(v, &mut self.text) {
+                words::decode_header(v, &mut self.text, &mut self.scratch);
+                sanitize_tail(&mut self.text, start);
+            }
         }
         start..self.text.len()
     }
@@ -643,93 +854,67 @@ impl Extracted {
         start..self.text.len()
     }
 
-    fn addresses(&mut self, v: Option<&[u8]>, list: &mut Vec<(Range<usize>, Range<usize>)>) {
-        let Some(v) = v else { return };
-        // Unfold, then split; names are decoded after splitting (RFC 2047
-        // §5: encoded-words may hold commas). Most values are one line, so
-        // only copy when there is a fold to remove.
-        let folded = find_byte(b'\n', v).is_some() || find_byte(b'\r', v).is_some();
-        // Taken out of `self` so `self.text` can grow while `s` borrows it;
-        // always put back below, so its capacity is kept.
-        let mut unfolded = core::mem::take(&mut self.scratch2);
-        unfolded.clear();
-        if folded {
-            unfolded.extend(v.iter().copied().filter(|&c| c != b'\r' && c != b'\n'));
-        }
-        let bytes = if folded { unfolded.as_slice() } else { v };
-        let s = match core::str::from_utf8(bytes) {
-            Ok(s) => s,
-            Err(_) => {
-                self.scratch2 = unfolded;
-                return;
+    /// Append a file name, decoded and cleaned.
+    fn filename(&mut self, name: FileName<'_>) -> Range<usize> {
+        let start = self.text.len();
+        match name {
+            FileName::None => return start..start,
+            // Printable, nothing escaped, no trailing space: as written.
+            FileName::Plain(v) if !v.contains(&b'\\') && v.last() != Some(&b' ') && append_plain(v, &mut self.text) => {
+                return start..self.text.len();
             }
-        };
-        for a in addr::parse_list(s).flatten() {
-            let n0 = self.text.len();
-            a.name_into(&mut self.text, &mut self.scratch);
-            sanitize_tail(&mut self.text, n0);
-            let name = n0..self.text.len();
-            let e0 = self.text.len();
-            self.text.extend_from_slice(a.email.as_bytes());
-            list.push((name, e0..self.text.len()));
+            _ => {}
         }
-        self.scratch2 = unfolded;
+        let mut buf = core::mem::take(&mut self.scratch);
+        buf.clear();
+        name.write(&mut buf, &mut self.scratch2, &mut self.scratch3);
+        let r = push_clean(&buf, &mut self.text);
+        self.scratch = buf;
+        r
     }
 
-    fn walk(&mut self, m: Message<'_>, f: Fields<'_>, depth: usize) -> Result<(), ParseError> {
+    fn walk(&mut self, body: &[u8], f: &Fields<'_>, depth: usize) -> Result<(), ParseError> {
         let ct = f.content_type();
         if ct.is_multipart() {
             if depth >= MAX_DEPTH {
                 return Ok(());
             }
-            for p in m.parts() {
-                self.walk(p, p.fields(), depth + 1)?;
+            let mut parts = Parts::of(ct, body);
+            while let Some(raw) = parts.next_raw() {
+                let mut f = Fields::default();
+                let body = read_fields(raw, &mut f);
+                self.walk(body, &f, depth + 1)?;
             }
             return Ok(());
         }
         let disp = f.disposition();
         let enc = encoding_of(f.encoding);
-        let is_attachment = disp.is_some_and(|d| d.is("attachment"));
-        self.scratch.clear();
-        let mut name = core::mem::take(&mut self.scratch);
-        let mut s2 = core::mem::take(&mut self.scratch2);
-        let has_name = filename_of(disp, ct, &mut name, &mut s2, &mut self.scratch3);
-        self.scratch2 = s2;
-        let is_text = ct.is("text/plain") || ct.is("text/html");
+        let is_attachment = disp.is_some_and(|d| is_name(d.value, b"attachment"));
+        let name = FileName::find(disp, ct);
+        let has_name = !matches!(name, FileName::None);
+        let is_html = is_name(ct.value, b"text/html");
+        let is_text = is_html || is_name(ct.value, b"text/plain");
         if !is_attachment && !has_name && is_text {
-            let slot_free = if ct.is("text/html") { self.body_html.is_none() } else { self.body_text.is_none() };
+            let slot_free = if is_html { self.body_html.is_none() } else { self.body_text.is_none() };
             if slot_free {
                 let d0 = self.data.len();
-                m.decode_body_with(enc, &mut self.data)?;
+                enc.decode(body, &mut self.data)?;
                 let r = Some(d0..self.data.len());
-                if ct.is("text/html") {
+                if is_html {
                     self.body_html = r;
                 } else {
                     self.body_text = r;
                 }
-                self.scratch = name;
                 return Ok(());
             }
         }
-        let f0 = self.text.len();
-        push_utf8(&name, &mut self.text);
-        sanitize_tail(&mut self.text, f0);
-        let filename = f0..self.text.len();
-        self.scratch = name;
-        let c0 = self.text.len();
-        push_utf8(ct.value, &mut self.text);
-        sanitize_tail(&mut self.text, c0);
-        let content_type = c0..self.text.len();
-        let i0 = self.text.len();
-        if let Some(cid) = f.content_id {
-            let cid = trim(cid);
-            let cid = cid.strip_prefix(b"<").and_then(|c| c.strip_suffix(b">")).unwrap_or(cid);
-            push_utf8(cid, &mut self.text);
-            sanitize_tail(&mut self.text, i0);
-        }
-        let content_id = i0..self.text.len();
+        let filename = self.filename(name);
+        let content_type = push_clean(ct.value, &mut self.text);
+        let cid = f.content_id.unwrap_or_default();
+        let cid = cid.strip_prefix(b"<").and_then(|c| c.strip_suffix(b">")).unwrap_or(cid);
+        let content_id = push_clean(cid, &mut self.text);
         let d0 = self.data.len();
-        m.decode_body_with(enc, &mut self.data)?;
+        enc.decode(body, &mut self.data)?;
         self.attachments.push(AttachmentRange { filename, content_type, content_id, data: d0..self.data.len() });
         Ok(())
     }
@@ -809,6 +994,22 @@ mod tests {
         let to: Vec<_> = x.to().map(|(_, e)| e).collect();
         assert_eq!(to, ["receiver1@example.com", "receiver2@example.com"]);
         assert_eq!(x.text(), b"Hello World!");
+    }
+
+    #[test]
+    fn names_fold_letters_only() {
+        assert!(is_name(b"Content-TYPE", b"content-type"));
+        assert!(!is_name(b"content\rtype", b"content-type"));
+        assert!(!is_name(b"base\x16\x14", b"base64"));
+        assert!(!is_name(b"content-typ", b"content-type"));
+        // Every single-byte change matches exactly when the std check does.
+        for i in 0..12 {
+            for c in 0..=255u8 {
+                let mut n = *b"content-type";
+                n[i] = c;
+                assert_eq!(is_name(&n, b"content-type"), n.eq_ignore_ascii_case(b"content-type"));
+            }
+        }
     }
 
     #[test]

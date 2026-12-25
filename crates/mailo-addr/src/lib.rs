@@ -10,7 +10,7 @@ extern crate alloc;
 mod ip;
 
 use alloc::vec::Vec;
-use mailo_codec::words;
+use mailo_codec::{Classes, classify, words};
 
 pub use ip::is_public_ip;
 
@@ -65,6 +65,9 @@ impl<'a> Address<'a> {
     /// undone, encoded-words decoded.
     pub fn name_into(&self, out: &mut Vec<u8>, scratch: &mut Vec<u8>) {
         let n = self.name.as_bytes();
+        if n.is_empty() {
+            return;
+        }
         if let Some(inner) = n.strip_prefix(b"\"").and_then(|r| r.strip_suffix(b"\"")) {
             let mut esc = false;
             for &c in inner {
@@ -202,6 +205,118 @@ fn is_bare(s: &[u8]) -> bool {
     at
 }
 
+/// A mailbox recognised from character classes alone: `a@b`, `<a@b>` or
+/// `Plain Name <a@b>`, up to 64 bytes. Each field is a single bit marking a
+/// position in the text the classes were taken from.
+#[derive(Clone, Copy)]
+struct Quick {
+    /// First character that is not a space.
+    first: u64,
+    /// The `<`, or 0 for a bare address.
+    open: u64,
+    /// Length of the text (it ends with the address or its `>`).
+    len: usize,
+    /// The spaces before `<`.
+    spaces: u64,
+}
+
+/// Read one mailbox from the first `len` bytes (at most 64) described by
+/// `c`. `None` means "not one of the plain forms", not "invalid": the
+/// caller falls back to the byte-by-byte parser, which decides. Everything
+/// accepted here passes [`check_addr_spec`] too.
+///
+/// Works on single-bit masks (`x & x.wrapping_neg()`, `x - 1`) rather than
+/// bit indices, which keeps slow variable shifts out of the common path.
+#[inline(always)]
+fn quick(c: &Classes, len: usize) -> Option<Quick> {
+    if len == 0 || len > 64 {
+        return None;
+    }
+    let all = u64::MAX >> ((64 - len) & 63);
+    let last = all ^ (all >> 1);
+    let text = all & !c.space;
+    if text & last == 0 {
+        return None; // trailing space, or nothing at all
+    }
+    let first = text & text.wrapping_neg();
+    let span = all & !(first - 1);
+    let open = c.open & span;
+
+    let (spec, spec_first, spec_last) = if open == 0 {
+        (span, first, last)
+    } else {
+        // Exactly one `<`, and one `>` at the very end.
+        let name = (open.wrapping_sub(1)) & span;
+        if open & (open - 1) != 0 || c.close & span != last || name & !(c.atext | c.space) != 0 {
+            return None;
+        }
+        (span & !(open | (open - 1) | last), open << 1, last >> 1)
+    };
+
+    // local@domain: one `@`, no dot at either end of a part or next to
+    // another dot, neither part empty, and only letters, digits, `-` and
+    // dots in the domain. (`>` is in no class allowed here.)
+    let at = c.at & spec;
+    let dots = c.dot & spec;
+    let domain = spec & !(at | at.wrapping_sub(1));
+    let bad = (at & at.wrapping_sub(1))
+        | (spec & !(c.atext | c.dot | c.at))
+        | (dots & (spec_first | spec_last | (at >> 1) | (at << 1) | (dots << 1)))
+        | (at & (spec_first | spec_last))
+        | (domain & !(c.label | c.dot));
+    if at == 0 || bad != 0 {
+        return None;
+    }
+    Some(Quick { first, open, len, spaces: c.space & span & open.wrapping_sub(1) })
+}
+
+/// [`quick`] for a whole string.
+#[inline(always)]
+fn quick_str(s: &str) -> Option<Quick> {
+    quick(&classify(s.as_bytes()), s.len())
+}
+
+/// The first mailbox of a list and its length, if the text up to the first
+/// comma is a plain one. (A comma inside `<...>` leaves an unmatched `<`,
+/// so that is left to the full scan.)
+#[inline(always)]
+fn first_quick(list: &str) -> Option<(Quick, usize)> {
+    let c = classify(list.as_bytes());
+    let len = match c.comma.trailing_zeros() as usize {
+        // `quick` refuses a length over 64.
+        64 => list.len(),
+        i => i,
+    };
+    Some((quick(&c, len)?, len))
+}
+
+impl Quick {
+    #[inline]
+    fn address<'a>(&self, s: &'a str) -> Option<Address<'a>> {
+        let start = self.first.trailing_zeros() as usize;
+        if self.open == 0 {
+            return Some(Address { name: "", email: s.get(start..self.len)? });
+        }
+        let open = self.open.trailing_zeros() as usize;
+        let name = s.get(start..open)?.trim_end_matches(' ');
+        Some(Address { name, email: s.get(open + 1..self.len - 1)? })
+    }
+
+    /// The text [`format_into`] writes, if it can be copied as it stands.
+    #[inline]
+    fn text<'a>(&self, s: &'a str) -> Option<&'a str> {
+        if self.open == self.first {
+            // `<a@b>`: the address alone.
+            return s.get(self.open.trailing_zeros() as usize + 1..self.len - 1);
+        }
+        // With a name: single spaces only, one of them before the `<`.
+        if self.open != 0 && (self.spaces & (self.open >> 1) == 0 || self.spaces & (self.spaces << 1) != 0) {
+            return None;
+        }
+        s.get(self.first.trailing_zeros() as usize..self.len)
+    }
+}
+
 fn trim(s: &str) -> &str {
     s.trim_matches(|c: char| c == ' ' || c == '\t' || c == '\r' || c == '\n')
 }
@@ -209,7 +324,16 @@ fn trim(s: &str) -> &str {
 /// Parse one mailbox: `a@b`, `<a@b>`, `Name <a@b>` or `"Name, Jr." <a@b>`.
 /// Folding whitespace around the parts is allowed; a line break inside the
 /// address and other control characters are refused.
+#[inline]
 pub fn parse(input: &str) -> Result<Address<'_>, AddrError> {
+    if let Some(a) = quick_str(input).and_then(|q| q.address(input)) {
+        return Ok(a);
+    }
+    parse_any(input)
+}
+
+/// [`parse`] byte by byte, for every form.
+fn parse_any(input: &str) -> Result<Address<'_>, AddrError> {
     let s = trim(input);
     if s.is_empty() {
         return Err(AddrError::Empty);
@@ -272,7 +396,49 @@ pub fn parse_list(list: &str) -> AddressList<'_> {
 impl<'a> Iterator for AddressList<'a> {
     type Item = Result<Address<'a>, AddrError>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
+        match self.next_quick() {
+            Some(a) => Some(Ok(a)),
+            None => self.next_any(),
+        }
+    }
+}
+
+impl<'a> AddressList<'a> {
+    /// Call `f` with every valid mailbox; the rest are skipped. The same as
+    /// looping over the iterator and ignoring errors, but quicker.
+    #[inline]
+    pub fn for_each_valid(mut self, mut f: impl FnMut(Address<'a>)) {
+        // Held in a local, so the plain case never goes through memory.
+        let mut rest = self.rest;
+        while !rest.is_empty() {
+            if let Some((q, len)) = first_quick(rest) {
+                if let Some(a) = q.address(rest) {
+                    f(a);
+                }
+                rest = rest.get(len + 1..).unwrap_or("");
+                continue;
+            }
+            self.rest = rest;
+            match self.next_any() {
+                Some(Ok(a)) => f(a),
+                Some(Err(_)) => {}
+                None => return,
+            }
+            rest = self.rest;
+        }
+    }
+
+    #[inline]
+    fn next_quick(&mut self) -> Option<Address<'a>> {
+        let (q, len) = first_quick(self.rest)?;
+        let a = q.address(self.rest)?;
+        self.rest = self.rest.get(len + 1..).unwrap_or("");
+        Some(a)
+    }
+
+    fn next_any(&mut self) -> Option<Result<Address<'a>, AddrError>> {
         loop {
             if self.rest.is_empty() {
                 return None;
@@ -311,7 +477,7 @@ impl<'a> Iterator for AddressList<'a> {
             if trim(item).is_empty() {
                 continue;
             }
-            return Some(parse(item));
+            return Some(parse_any(item));
         }
     }
 }
@@ -389,7 +555,15 @@ pub fn format_into(
     scratch: &mut Vec<u8>,
     scratch2: &mut Vec<u8>,
 ) -> Result<(), AddrError> {
-    let a = parse(input)?;
+    if let Some(t) = quick_str(input).and_then(|q| q.text(input)) {
+        out.extend_from_slice(t.as_bytes());
+        return Ok(());
+    }
+    format_any(input, out, scratch, scratch2)
+}
+
+fn format_any(input: &str, out: &mut Vec<u8>, scratch: &mut Vec<u8>, scratch2: &mut Vec<u8>) -> Result<(), AddrError> {
+    let a = parse_any(input)?;
     if a.name.is_empty() {
         out.extend_from_slice(a.email.as_bytes());
         return Ok(());
@@ -505,6 +679,57 @@ mod tests {
         assert_eq!(parse("a@@b"), Err(AddrError::Malformed));
         assert_eq!(parse("Alice <>"), Err(AddrError::Empty));
         assert_eq!(parse("\"unterminated <a@b.c>"), Err(AddrError::Malformed));
+    }
+
+    /// The mask-based reader must agree with the byte-by-byte one on
+    /// everything it accepts, and accept the ordinary forms.
+    #[test]
+    fn quick_agrees_with_full_parser() {
+        const ALPHABET: &[u8] = b"ab1.-@@<>  ,_=\"(:;\t\r\\";
+        let mut x = 0x0bad_cafe_1234_5678u64;
+        let mut next = move |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 32) as usize % n
+        };
+        let seeds = ["a.b@c-d.io", "<a@b.c>", "Al Bo <a@b.c>", " x@y ", "a@b, C <d@e>,f@g", "Al  Bo <a@b>", "A<a@b>"];
+        let mut quicks = 0;
+        for i in 0..400_000 {
+            let mut s: Vec<u8> = Vec::new();
+            if i % 2 == 0 {
+                s.extend((0..next(12)).map(|_| ALPHABET[next(ALPHABET.len())]));
+            } else {
+                s.extend_from_slice(seeds[next(seeds.len())].as_bytes());
+                for _ in 0..next(3) {
+                    let at = next(s.len());
+                    s[at] = ALPHABET[next(ALPHABET.len())];
+                }
+                if next(20) == 0 {
+                    s.resize(60 + next(8), b'z');
+                }
+            }
+            let s = String::from_utf8(s).unwrap();
+            if let Some(q) = quick_str(&s) {
+                quicks += 1;
+                assert_eq!(q.address(&s).ok_or(AddrError::Empty), parse_any(&s), "{s:?}");
+                if let Some(t) = q.text(&s) {
+                    let mut o = Vec::new();
+                    assert_eq!(format_any(&s, &mut o, &mut Vec::new(), &mut Vec::new()), Ok(()));
+                    assert_eq!(o, t.as_bytes(), "{s:?}");
+                }
+            }
+            let mut slow = parse_list(&s);
+            let slow: Vec<_> = core::iter::from_fn(|| slow.next_any()).collect();
+            assert_eq!(parse_list(&s).collect::<Vec<_>>(), slow, "{s:?}");
+            let mut valid = Vec::new();
+            parse_list(&s).for_each_valid(|a| valid.push(a));
+            assert_eq!(valid, slow.into_iter().flatten().collect::<Vec<_>>(), "{s:?}");
+        }
+        assert!(quicks > 50_000, "{quicks}");
+        for s in ["a@example.com", "Alice <a@example.com>", " <a@b.c>", "A.b+c@d.e"] {
+            assert!(quick_str(s).is_some(), "{s}");
+        }
     }
 
     #[test]

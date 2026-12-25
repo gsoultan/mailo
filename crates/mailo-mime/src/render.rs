@@ -1,7 +1,7 @@
 //! Rendering an [`Email`] into an RFC 5322 / MIME message.
 
 use mailo_addr as addr;
-use mailo_codec::{base64_encode_mime, base64_mime_len, hex_encode, words};
+use mailo_codec::{append_plain_header, append_plain_headers, base64_encode_mime, base64_mime_len, hex_encode, words};
 
 use crate::rand::Pool;
 
@@ -106,23 +106,43 @@ impl core::fmt::Debug for Renderer {
     }
 }
 
-const RESERVED: [&str; 9] =
-    ["from", "to", "cc", "bcc", "subject", "reply-to", "mime-version", "content-type", "content-transfer-encoding"];
+/// Header fields the renderer looks at by name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Known {
+    /// Refused: the renderer writes it, or it says how a message travelled
+    /// and a new one would claim a history it does not have.
+    Reserved,
+    Date,
+    MessageId,
+    Other,
+}
 
-/// Fields that say how a message travelled. A new message with one would
-/// claim a history it does not have.
-const TRACE: [&str; 10] = [
-    "received",
-    "return-path",
-    "dkim-signature",
-    "domainkey-signature",
-    "authentication-results",
-    "arc-seal",
-    "arc-message-signature",
-    "arc-authentication-results",
-    "delivered-to",
-    "x-received",
-];
+/// Classify a custom header's name. The length decides first, so most
+/// names cost one jump.
+#[inline]
+fn known(n: &str) -> Known {
+    let is = |s: &str| n.eq_ignore_ascii_case(s);
+    let reserved = match n.len() {
+        2 => is("to") || is("cc"),
+        3 => is("bcc"),
+        4 if is("date") => return Known::Date,
+        4 => is("from"),
+        7 => is("subject"),
+        8 => is("reply-to") || is("received") || is("arc-seal"),
+        10 if is("message-id") => return Known::MessageId,
+        10 => is("x-received"),
+        11 => is("return-path"),
+        12 => is("mime-version") || is("content-type") || is("delivered-to"),
+        14 => is("dkim-signature"),
+        19 => is("domainkey-signature"),
+        21 => is("arc-message-signature"),
+        22 => is("authentication-results"),
+        26 => is("arc-authentication-results"),
+        25 => is("content-transfer-encoding"),
+        _ => false,
+    };
+    if reserved { Known::Reserved } else { Known::Other }
+}
 
 /// `value` without the characters that must not appear in a header field:
 /// line breaks and other control characters. The renderer refuses a
@@ -188,7 +208,15 @@ fn write_folded(out: &mut Vec<u8>, mut col: usize, value: &[u8]) {
     out.extend_from_slice(rest);
 }
 
+#[inline]
 fn write_text_header(out: &mut Vec<u8>, name: &str, value: &str) {
+    if !append_plain_header(name.as_bytes(), value.as_bytes(), out) {
+        write_any_header(out, name, value);
+    }
+}
+
+/// [`write_text_header`] for values that need folding or encoding.
+fn write_any_header(out: &mut Vec<u8>, name: &str, value: &str) {
     out.extend_from_slice(name.as_bytes());
     out.extend_from_slice(b": ");
     if words::is_plain(value) {
@@ -197,6 +225,20 @@ fn write_text_header(out: &mut Vec<u8>, name: &str, value: &str) {
         words::encode_q(value, b"\r\n ", out);
     }
     out.extend_from_slice(b"\r\n");
+}
+
+/// A custom header that [`append_plain_header`] declined: invalid, or in
+/// need of folding or encoding.
+#[cold]
+fn custom_header(out: &mut Vec<u8>, name: &str, value: &str) -> Result<(), RenderError> {
+    if !valid_name(name) {
+        return Err(RenderError::InvalidHeaderName);
+    }
+    if has_ctl(value.as_bytes()) {
+        return Err(RenderError::HeaderInjection);
+    }
+    write_any_header(out, name, value);
+    Ok(())
 }
 
 /// Append `name="value"` and, for non-ASCII values, `name*=utf-8''%XX`
@@ -282,8 +324,9 @@ impl Renderer {
     }
 
     fn write_message(&mut self, e: &Email<'_>, out: &mut Vec<u8>) -> Result<(), RenderError> {
-        // Validate everything that can fail before writing, so a reused
-        // buffer never sees half a message.
+        // Custom headers are checked as they are written; everything else
+        // that can fail is checked first. `render_into` drops a message cut
+        // short by an error.
         let from = addr::parse(e.from).map_err(RenderError::InvalidFrom)?;
         if !e.reply_to.is_empty() {
             addr::parse(e.reply_to).map_err(RenderError::InvalidReplyTo)?;
@@ -293,18 +336,15 @@ impl Renderer {
         }
         let mut custom_date = false;
         let mut custom_id = false;
+        let mut size = 0usize;
         for (n, v) in e.headers {
-            if !valid_name(n) {
-                return Err(RenderError::InvalidHeaderName);
+            size += n.len() + v.len();
+            match known(n) {
+                Known::Other => {}
+                Known::Reserved => return Err(RenderError::ReservedHeader),
+                Known::Date => custom_date = true,
+                Known::MessageId => custom_id = true,
             }
-            if RESERVED.iter().chain(&TRACE).any(|r| r.eq_ignore_ascii_case(n)) {
-                return Err(RenderError::ReservedHeader);
-            }
-            if has_ctl(v.as_bytes()) {
-                return Err(RenderError::HeaderInjection);
-            }
-            custom_date |= n.eq_ignore_ascii_case("date");
-            custom_id |= n.eq_ignore_ascii_case("message-id");
         }
         for a in e.attachments {
             if has_ctl(a.filename.as_bytes()) || has_ctl(a.content_type.as_bytes()) || has_ctl(a.content_id.as_bytes())
@@ -320,7 +360,9 @@ impl Renderer {
         }
 
         out.reserve(
-            1024 + base64_mime_len(e.text.len())
+            1024 + size
+                + 4 * e.headers.len()
+                + base64_mime_len(e.text.len())
                 + base64_mime_len(e.html.len())
                 + e.attachments.iter().map(|a| base64_mime_len(a.data.len()) + 256).sum::<usize>(),
         );
@@ -372,8 +414,15 @@ impl Renderer {
             out.extend_from_slice(if plain { d.as_bytes() } else { b"localhost" });
             out.extend_from_slice(b">\r\n");
         }
-        for (n, v) in e.headers {
-            write_text_header(out, n, v);
+        let mut rest = e.headers;
+        while !rest.is_empty() {
+            // Checks and copies in one pass; a field it declines gets the
+            // full checks. The caller drops the output on an error.
+            rest = rest.get(append_plain_headers(rest, out)..).unwrap_or_default();
+            if let Some(((n, v), tail)) = rest.split_first() {
+                custom_header(out, n, v)?;
+                rest = tail;
+            }
         }
 
         let (inline, regular) = e
