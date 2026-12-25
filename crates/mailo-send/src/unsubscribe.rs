@@ -178,7 +178,10 @@ mod tests {
         ]));
         assert!(!has_one_click(&h.headers()[..1]));
         assert!(!has_one_click(&h.headers()[1..]));
-        assert!(!has_one_click(&[("List-Unsubscribe", "<mailto:a@b.c>"), ("List-Unsubscribe-Post", LIST_UNSUBSCRIBE_POST)]));
+        assert!(!has_one_click(&[
+            ("List-Unsubscribe", "<mailto:a@b.c>"),
+            ("List-Unsubscribe-Post", LIST_UNSUBSCRIBE_POST)
+        ]));
         assert!(!has_one_click(&[]));
     }
 

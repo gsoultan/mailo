@@ -1,14 +1,33 @@
 [package]
 name = "mailo-test"
-description = "Fake SMTP / IMAP / POP3 servers on kinetio, provider mocks on the kinetio-http server, conformance suite every sender runs"
+description = "Test kit for mail code on mailo: a recording sender, in-process fake SMTP, IMAP, POP3 and HTTP servers on kinetio, and a conformance suite for senders."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
+kinetio.workspace = true
+mailo-addr.workspace = true
+mailo-imap.workspace = true
+mailo-mime.workspace = true
+mailo-send.workspace = true
+mailo-smtp.workspace = true
+mailo-time.workspace = true
+
+[dev-dependencies]
+aws-lc-rs.workspace = true
+mailo-aws.workspace = true
+mailo-codec.workspace = true
+mailo-dkim.workspace = true
+mailo-pop3.workspace = true
+mailo-providers.workspace = true
+# Every feature, so that `cargo test --workspace` covers them all.
+mailo-send = { workspace = true, features = ["smtp", "imap", "pop3", "bounce", "webhook"] }
 
 [lints]
 workspace = true

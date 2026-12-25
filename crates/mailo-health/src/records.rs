@@ -112,7 +112,8 @@ pub fn check_dmarc(record: &str) -> Check {
     if tag(record, "sp").is_some_and(|v| !policy(v)) {
         return invalid(record, "the sp= tag is not none, quarantine or reject");
     }
-    let remark = if p.eq_ignore_ascii_case("none") { "p=none only monitors: failing mail is still delivered" } else { "" };
+    let remark =
+        if p.eq_ignore_ascii_case("none") { "p=none only monitors: failing mail is still delivered" } else { "" };
     Check::new(Status::Valid, record, remark)
 }
 
@@ -208,7 +209,8 @@ mod tests {
 
     #[test]
     fn any_input_is_safe() {
-        for r in ["", ";", "=", "=;=", "v=spf1 :", "v=spf1 /", "v=spf1 \u{e9}:\u{e9}", "v=spf1 +", "v=DMARC1;=;p", "p"] {
+        for r in ["", ";", "=", "=;=", "v=spf1 :", "v=spf1 /", "v=spf1 \u{e9}:\u{e9}", "v=spf1 +", "v=DMARC1;=;p", "p"]
+        {
             let _ = (check_spf(r), check_dmarc(r), check_dkim(r), dkim_key(r));
         }
     }

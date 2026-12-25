@@ -123,10 +123,13 @@ dependencies = [
  "mailo-addr",
  "mailo-codec",
  "mailo-dkim",
+ "mailo-health",
  "mailo-imap",
  "mailo-mime",
+ "mailo-observe",
  "mailo-pop3",
  "mailo-providers",
+ "mailo-send",
  "mailo-smtp",
  "mailo-time",
 ]
@@ -219,6 +222,10 @@ dependencies = [
 [[package]]
 name = "mailo-observe"
 version = "0.1.0"
+dependencies = [
+ "kinetio",
+ "mailo-send",
+]
 
 [[package]]
 name = "mailo-pop3"
@@ -285,6 +292,21 @@ version = "0.1.0"
 [[package]]
 name = "mailo-test"
 version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "kinetio",
+ "mailo-addr",
+ "mailo-aws",
+ "mailo-codec",
+ "mailo-dkim",
+ "mailo-imap",
+ "mailo-mime",
+ "mailo-pop3",
+ "mailo-providers",
+ "mailo-send",
+ "mailo-smtp",
+ "mailo-time",
+]
 
 [[package]]
 name = "mailo-time"

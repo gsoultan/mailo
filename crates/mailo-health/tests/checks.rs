@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use kinetio::net::{Mx, Txt};
 use mailo_dkim::PrivateKey;
-use mailo_health::{Checker, Dns, Status};
+use mailo_health::{Checker, Dns, Status, check_dkim, check_dmarc, check_spf, dkim_key};
 
 #[derive(Default)]
 struct Zone {
@@ -46,10 +46,7 @@ impl Dns for &Zone {
             return Err(io::ErrorKind::NotFound.into());
         }
         // Long records arrive in pieces.
-        Ok(found
-            .iter()
-            .map(|t| Txt::from_strings(&t.1.as_bytes().chunks(200).collect::<Vec<_>>()).unwrap())
-            .collect())
+        Ok(found.iter().map(|t| Txt::from_strings(&t.1.as_bytes().chunks(200).collect::<Vec<_>>()).unwrap()).collect())
     }
     async fn has_address(&self, _: &str) -> io::Result<bool> {
         self.wait().await?;
@@ -154,4 +151,36 @@ fn null_and_implicit_mx() {
             assert_eq!(Checker::new(&own).mx("example.com").await.status, want);
         }
     });
+}
+
+/// Anyone can publish anything in DNS: mutated records must not panic.
+#[test]
+fn record_checks_survive_garbage() {
+    let seeds = [
+        "v=spf1 ip4:192.0.2.0/24 ip6:2001:db8::/32 include:_spf.example.com a:mail.%{d}/24//64 redirect=x.test -all",
+        "v=DMARC1; p=reject; sp=none; pct=50; rua=mailto:a@example.com,mailto:b@example.com!10m; adkim=s",
+        "v=DKIM1; k=rsa; h=sha256; s=email; t=y; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA",
+    ];
+    let bits = ["=", ";", ":", "/", "//", "%{", " ", "é", "\0", "v=spf1", "p=", "-all", "99999999999999999999"];
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    let mut below = |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x % n as u64) as usize
+    };
+    for _ in 0..50_000 {
+        let mut s: Vec<char> = seeds[below(seeds.len())].chars().collect();
+        for _ in 0..=below(6) {
+            let at = below(s.len() + 1);
+            if below(2) == 0 {
+                s.truncate(at + below(8));
+            } else {
+                let bit = bits[below(bits.len())];
+                s.splice(at..at, bit.chars());
+            }
+        }
+        let s: String = s.into_iter().collect();
+        let _ = (check_spf(&s), check_dmarc(&s), check_dkim(&s), dkim_key(&s));
+    }
 }

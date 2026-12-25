@@ -71,10 +71,14 @@ connecting each time.
 | `mailo-template` | Handlebars that renders exactly as panmail's raymond does, checked case by case against raymond's own output; panmail's `.Format`/`.In` date helpers on a port of Go's time formatting, parsing and zone database; Go's `text/template` and `html/template` (contextual autoescaping) checked against Go's output; `Renderer`, panmail's `Render` routing and cache |
 | `mailo-url` | URL parsing and printing exactly as Go 1.27's `net/url` does, checked against Go's output. `no_std` |
 | `mailo-html` | Outlook-compatible HTML as gsmail's `outlook` package builds it (the conversion panmail runs on every HTML body, plus the MSO builders) and gsmail's `IsHTML`, checked against gsmail's output. `no_std` |
-| `mailo` | Re-exports the core crates and the clients. SMTP, IMAP and POP3 sit behind the `smtp`, `imap` and `pop3` features, on by default; the provider senders (SendGrid, Mailgun, Postmark, SES) behind `providers`, off by default |
+| `mailo-send` | What sits above a transport: one `Sender` trait for SMTP and the provider APIs, the shared retry loop, a suppression list that learns from bounces and complaints, RFC 8058 one-click unsubscribe, and a background worker with a bounded queue |
+| `mailo-health` | Looks up a sending domain's MX, SPF, DKIM and DMARC records and says what is wrong with them |
+| `mailo-observe` | Tracing and metrics hooks for sending and receiving, and built-in counters and histograms. Sees counts only, never addresses or content |
+| `mailo-test` | For tests: a recording sender, fake SMTP, IMAP, POP3 and HTTP servers, and the conformance suite every mailo sender passes |
+| `mailo` | Re-exports the core crates and the clients. SMTP, IMAP, POP3 and the sending layer sit behind the `smtp`, `imap`, `pop3` and `send` features, on by default; the provider senders (SendGrid, Mailgun, Postmark, SES) behind `providers`, the domain checks behind `health` and the metrics hooks behind `observe`, off by default |
 
-`mailo-bounce`, `mailo-webhook`, `mailo-template`, `mailo-url` and `mailo-html` are built but not
-published yet. The other crates in `crates/` are placeholders for the next phases and are not
+`mailo-bounce`, `mailo-webhook`, `mailo-template`, `mailo-url`, `mailo-html`, `mailo-send`,
+`mailo-health`, `mailo-observe` and `mailo-test` are built but not published yet. The other crates in `crates/` are placeholders for the next phases and are not
 published. Each one's doc comment gives its scope.
 
 Outside dependencies: `aws-lc-rs` for RSA, Ed25519, SHA-256 and random

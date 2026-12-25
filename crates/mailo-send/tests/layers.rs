@@ -84,8 +84,8 @@ fn suppressed_recipients_are_removed_everywhere() {
         let fake = Fake::default();
         let dropped = Rc::new(RefCell::new(Vec::new()));
         let log = Rc::clone(&dropped);
-        let mut s = Suppress::new(fake.clone(), Arc::clone(&list))
-            .on_suppressed(move |a| log.borrow_mut().push(a.to_owned()));
+        let mut s =
+            Suppress::new(fake.clone(), Arc::clone(&list)).on_suppressed(move |a| log.borrow_mut().push(a.to_owned()));
 
         let to = ["ok@example.com", "bad@Example.com"];
         let email = mail(&to, &["CC@example.com"]);
