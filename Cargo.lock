@@ -97,9 +97,9 @@ dependencies = [
 
 [[package]]
 name = "kinetio"
-version = "0.3.2"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee25a88d44bdd9f88408f7feeb7bcf9aa2688e12db77127164af138547c8b5ac"
+checksum = "ad10c49ce5588e19dbaff184b6538c49e2dd4125f0341282d3759ee1f17719d4"
 
 [[package]]
 name = "kinetio-http-tls"
@@ -118,12 +118,14 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "mailo"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mailo-addr",
+ "mailo-bounce",
  "mailo-codec",
  "mailo-dkim",
  "mailo-health",
+ "mailo-html",
  "mailo-imap",
  "mailo-mime",
  "mailo-observe",
@@ -131,19 +133,22 @@ dependencies = [
  "mailo-providers",
  "mailo-send",
  "mailo-smtp",
+ "mailo-template",
  "mailo-time",
+ "mailo-url",
+ "mailo-webhook",
 ]
 
 [[package]]
 name = "mailo-addr"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mailo-codec",
 ]
 
 [[package]]
 name = "mailo-aws"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "kinetio",
@@ -154,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "mailo-bounce"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mailo-codec",
  "mailo-mime",
@@ -162,11 +167,11 @@ dependencies = [
 
 [[package]]
 name = "mailo-codec"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "mailo-dkim"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "mailo-codec",
@@ -174,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "mailo-health"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "kinetio",
@@ -183,14 +188,14 @@ dependencies = [
 
 [[package]]
 name = "mailo-html"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mailo-url",
 ]
 
 [[package]]
 name = "mailo-http"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "kinetio",
  "kinetio-http-tls",
@@ -200,7 +205,7 @@ dependencies = [
 
 [[package]]
 name = "mailo-imap"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "kinetio",
  "kinetio-http-tls",
@@ -211,7 +216,7 @@ dependencies = [
 
 [[package]]
 name = "mailo-mime"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "mailo-addr",
@@ -221,7 +226,7 @@ dependencies = [
 
 [[package]]
 name = "mailo-observe"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "kinetio",
  "mailo-send",
@@ -229,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "mailo-pop3"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "kinetio",
  "kinetio-http-tls",
@@ -239,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "mailo-providers"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "kinetio",
@@ -257,11 +262,11 @@ dependencies = [
 
 [[package]]
 name = "mailo-sasl"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "mailo-send"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "kinetio",
  "mailo-addr",
@@ -278,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "mailo-smtp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "kinetio",
  "kinetio-http-tls",
@@ -287,11 +292,11 @@ dependencies = [
 
 [[package]]
 name = "mailo-template"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "mailo-test"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "kinetio",
@@ -310,15 +315,15 @@ dependencies = [
 
 [[package]]
 name = "mailo-time"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "mailo-url"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "mailo-webhook"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "kinetio",

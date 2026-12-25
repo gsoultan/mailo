@@ -4,8 +4,8 @@ A Rust port of [gsmail](https://github.com/gsoultan/gsmail), built for the
 [kinetio](https://github.com/gsoultan/kinetio) thread-per-core runtime.
 
 The message core (rendering, parsing, DKIM) does no I/O, so it works with
-any runtime. SMTP and IMAP run on kinetio. POP3 and the provider APIs come
-next.
+any runtime. SMTP, IMAP, POP3 and the provider APIs (SendGrid, Mailgun,
+Postmark and Amazon SES) run on kinetio.
 
 ## Quick start
 
@@ -75,14 +75,14 @@ connecting each time.
 | `mailo-health` | Looks up a sending domain's MX, SPF, DKIM and DMARC records and says what is wrong with them |
 | `mailo-observe` | Tracing and metrics hooks for sending and receiving, and built-in counters and histograms. Sees counts only, never addresses or content |
 | `mailo-test` | For tests: a recording sender, fake SMTP, IMAP, POP3 and HTTP servers, and the conformance suite every mailo sender passes |
-| `mailo` | Re-exports the core crates and the clients. SMTP, IMAP, POP3 and the sending layer sit behind the `smtp`, `imap`, `pop3` and `send` features, on by default; the provider senders (SendGrid, Mailgun, Postmark, SES) behind `providers`, the domain checks behind `health` and the metrics hooks behind `observe`, off by default |
+| `mailo` | Re-exports the core crates and the clients. SMTP, IMAP, POP3 and the sending layer sit behind the `smtp`, `imap`, `pop3` and `send` features, on by default; the provider senders (SendGrid, Mailgun, Postmark, SES) behind `providers`, the domain checks behind `health` and the metrics hooks behind `observe`, off by default. `bounce`, `webhook`, `template`, `html` and `url` add the crates of those names, off by default |
 
-`mailo-bounce`, `mailo-webhook`, `mailo-template`, `mailo-url`, `mailo-html`, `mailo-send`,
-`mailo-health`, `mailo-observe` and `mailo-test` are built but not published yet. The other crates in `crates/` are placeholders for the next phases and are not
-published. Each one's doc comment gives its scope.
+`mailo-send`, `mailo-health`, `mailo-observe` and `mailo-test` are built but not
+published yet. `mailo-sasl` is a placeholder for a later phase and is not
+published; its doc comment gives its scope.
 
 Outside dependencies: `aws-lc-rs` for RSA, Ed25519, SHA-256 and random
-numbers, and, for SMTP and IMAP, the kinetio runtime and `kinetio-http-tls`
+numbers, and, for everything that uses the network, the kinetio runtime and `kinetio-http-tls`
 (rustls on the same aws-lc-rs).
 
 ## Rules the code follows

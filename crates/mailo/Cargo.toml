@@ -23,6 +23,11 @@ mailo-providers = { workspace = true, optional = true }
 mailo-send = { workspace = true, optional = true }
 mailo-health = { workspace = true, optional = true }
 mailo-observe = { workspace = true, optional = true }
+mailo-bounce = { workspace = true, optional = true }
+mailo-webhook = { workspace = true, optional = true }
+mailo-template = { workspace = true, optional = true }
+mailo-html = { workspace = true, optional = true }
+mailo-url = { workspace = true, optional = true }
 
 [features]
 default = ["smtp", "imap", "pop3", "send"]
@@ -41,6 +46,20 @@ send = ["dep:mailo-send"]
 health = ["dep:mailo-health"]
 ## Tracing and metrics hooks (`mailo::observe`).
 observe = ["dep:mailo-observe", "send"]
+## Bounce and complaint reports read from raw messages (`mailo::bounce`).
+bounce = ["dep:mailo-bounce", "mailo-send?/bounce"]
+## Provider webhook events and signature checks (`mailo::webhook`).
+webhook = ["dep:mailo-webhook", "mailo-send?/webhook"]
+## Handlebars and Go templates (`mailo::template`).
+template = ["dep:mailo-template"]
+## Outlook-compatible HTML (`mailo::html`).
+html = ["dep:mailo-html"]
+## URL parsing as Go's `net/url` does it (`mailo::url`).
+url = ["dep:mailo-url"]
 
 [lints]
 workspace = true
+
+# docs.rs shows every optional module.
+[package.metadata.docs.rs]
+all-features = true

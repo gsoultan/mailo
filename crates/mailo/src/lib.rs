@@ -15,6 +15,11 @@
 //! `observe` (tracing and metrics hooks) are off by default. The test kit
 //! is a crate of its own, `mailo-test`, for `[dev-dependencies]`.
 //!
+//! More tools, each behind the feature of the same name and off by default:
+//! `bounce` (bounce and complaint reports), `webhook` (provider events and
+//! signature checks, on kinetio), `template` (Handlebars and Go templates),
+//! `html` (Outlook-compatible HTML) and `url` (Go's `net/url`).
+//!
 //! Turn off default features for the I/O-free core alone.
 #![forbid(unsafe_code)]
 
@@ -24,8 +29,12 @@ pub use mailo_dkim as dkim;
 pub use mailo_mime as mime;
 pub use mailo_time as time;
 
+#[cfg(feature = "bounce")]
+pub use mailo_bounce as bounce;
 #[cfg(feature = "health")]
 pub use mailo_health as health;
+#[cfg(feature = "html")]
+pub use mailo_html as html;
 #[cfg(feature = "imap")]
 pub use mailo_imap as imap;
 #[cfg(feature = "observe")]
@@ -38,5 +47,11 @@ pub use mailo_providers as providers;
 pub use mailo_send as send;
 #[cfg(feature = "smtp")]
 pub use mailo_smtp as smtp;
+#[cfg(feature = "template")]
+pub use mailo_template as template;
+#[cfg(feature = "url")]
+pub use mailo_url as url;
+#[cfg(feature = "webhook")]
+pub use mailo_webhook as webhook;
 
 pub use mailo_mime::{Attachment, Email, Extracted, Renderer};
