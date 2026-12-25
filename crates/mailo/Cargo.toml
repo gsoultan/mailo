@@ -20,6 +20,11 @@ mailo-smtp = { workspace = true, optional = true }
 mailo-imap = { workspace = true, optional = true }
 mailo-pop3 = { workspace = true, optional = true }
 mailo-providers = { workspace = true, optional = true }
+mailo-bounce = { workspace = true, optional = true }
+mailo-webhook = { workspace = true, optional = true }
+mailo-template = { workspace = true, optional = true }
+mailo-html = { workspace = true, optional = true }
+mailo-url = { workspace = true, optional = true }
 
 [features]
 default = ["smtp", "imap", "pop3"]
@@ -31,6 +36,20 @@ imap = ["dep:mailo-imap"]
 pop3 = ["dep:mailo-pop3"]
 ## SendGrid, Mailgun, Postmark and Amazon SES senders (`mailo::providers`).
 providers = ["dep:mailo-providers"]
+## Bounce and complaint reports read from raw messages (`mailo::bounce`).
+bounce = ["dep:mailo-bounce"]
+## Provider webhook events and signature checks (`mailo::webhook`).
+webhook = ["dep:mailo-webhook"]
+## Handlebars and Go templates (`mailo::template`).
+template = ["dep:mailo-template"]
+## Outlook-compatible HTML (`mailo::html`).
+html = ["dep:mailo-html"]
+## URL parsing as Go's `net/url` does it (`mailo::url`).
+url = ["dep:mailo-url"]
 
 [lints]
 workspace = true
+
+# docs.rs shows every optional module.
+[package.metadata.docs.rs]
+all-features = true

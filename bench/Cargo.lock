@@ -843,6 +843,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "kinetio"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee25a88d44bdd9f88408f7feeb7bcf9aa2688e12db77127164af138547c8b5ac"
+
+[[package]]
+name = "kinetio-http-tls"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c164016193e9d44f2da7c0449fe1ef1a7cef732811cd4ec1a6fc2ffceca6f2ee"
+dependencies = [
+ "rustls",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -974,18 +989,21 @@ dependencies = [
 
 [[package]]
 name = "mailo"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mailo-addr",
  "mailo-codec",
  "mailo-dkim",
+ "mailo-imap",
  "mailo-mime",
+ "mailo-pop3",
+ "mailo-smtp",
  "mailo-time",
 ]
 
 [[package]]
 name = "mailo-addr"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mailo-codec",
 ]
@@ -1004,19 +1022,30 @@ dependencies = [
 
 [[package]]
 name = "mailo-codec"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "mailo-dkim"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "mailo-codec",
 ]
 
 [[package]]
+name = "mailo-imap"
+version = "0.1.1"
+dependencies = [
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-codec",
+ "mailo-smtp",
+ "mailo-time",
+]
+
+[[package]]
 name = "mailo-mime"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "mailo-addr",
@@ -1025,8 +1054,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "mailo-pop3"
+version = "0.1.1"
+dependencies = [
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-codec",
+ "mailo-smtp",
+]
+
+[[package]]
+name = "mailo-smtp"
+version = "0.1.1"
+dependencies = [
+ "kinetio",
+ "kinetio-http-tls",
+ "mailo-codec",
+]
+
+[[package]]
 name = "mailo-time"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "memchr"

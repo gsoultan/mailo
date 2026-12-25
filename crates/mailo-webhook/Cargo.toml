@@ -6,14 +6,16 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
 aws-lc-rs.workspace = true
 kinetio.workspace = true
-mailo-bounce = { path = "../mailo-bounce" }
+mailo-bounce.workspace = true
 mailo-codec.workspace = true
-mailo-http = { path = "../mailo-http" }
+mailo-http.workspace = true
 mailo-time.workspace = true
 
 [dev-dependencies]
