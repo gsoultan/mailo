@@ -844,9 +844,9 @@ dependencies = [
 
 [[package]]
 name = "kinetio"
-version = "0.3.2"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee25a88d44bdd9f88408f7feeb7bcf9aa2688e12db77127164af138547c8b5ac"
+checksum = "ad10c49ce5588e19dbaff184b6538c49e2dd4125f0341282d3759ee1f17719d4"
 
 [[package]]
 name = "kinetio-http-tls"
@@ -997,6 +997,7 @@ dependencies = [
  "mailo-imap",
  "mailo-mime",
  "mailo-pop3",
+ "mailo-send",
  "mailo-smtp",
  "mailo-time",
 ]
@@ -1064,6 +1065,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "mailo-send"
+version = "0.1.1"
+dependencies = [
+ "kinetio",
+ "mailo-addr",
+ "mailo-dkim",
+ "mailo-imap",
+ "mailo-mime",
+ "mailo-pop3",
+ "mailo-smtp",
+ "mailo-time",
+ "mailo-url",
+]
+
+[[package]]
 name = "mailo-smtp"
 version = "0.1.1"
 dependencies = [
@@ -1074,6 +1090,10 @@ dependencies = [
 
 [[package]]
 name = "mailo-time"
+version = "0.1.1"
+
+[[package]]
+name = "mailo-url"
 version = "0.1.1"
 
 [[package]]
