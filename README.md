@@ -4,8 +4,8 @@ A Rust port of [gsmail](https://github.com/gsoultan/gsmail), built for the
 [kinetio](https://github.com/gsoultan/kinetio) thread-per-core runtime.
 
 The message core (rendering, parsing, DKIM) does no I/O, so it works with
-any runtime. SMTP and IMAP run on kinetio. POP3 and the provider APIs come
-next.
+any runtime. SMTP, IMAP, POP3 and the provider APIs (SendGrid, Mailgun,
+Postmark and Amazon SES) run on kinetio.
 
 ## Quick start
 
@@ -71,14 +71,13 @@ connecting each time.
 | `mailo-template` | Handlebars that renders exactly as panmail's raymond does, checked case by case against raymond's own output; panmail's `.Format`/`.In` date helpers on a port of Go's time formatting, parsing and zone database; Go's `text/template` and `html/template` (contextual autoescaping) checked against Go's output; `Renderer`, panmail's `Render` routing and cache |
 | `mailo-url` | URL parsing and printing exactly as Go 1.27's `net/url` does, checked against Go's output. `no_std` |
 | `mailo-html` | Outlook-compatible HTML as gsmail's `outlook` package builds it (the conversion panmail runs on every HTML body, plus the MSO builders) and gsmail's `IsHTML`, checked against gsmail's output. `no_std` |
-| `mailo` | Re-exports the core crates and the clients. SMTP, IMAP and POP3 sit behind the `smtp`, `imap` and `pop3` features, on by default; the provider senders (SendGrid, Mailgun, Postmark, SES) behind `providers`, off by default |
+| `mailo` | Re-exports the core crates and the clients. SMTP, IMAP and POP3 sit behind the `smtp`, `imap` and `pop3` features, on by default; the provider senders (SendGrid, Mailgun, Postmark, SES) behind `providers`, off by default. `bounce`, `webhook`, `template`, `html` and `url` add the crates of those names, off by default |
 
-`mailo-bounce`, `mailo-webhook`, `mailo-template`, `mailo-url` and `mailo-html` are built but not
-published yet. The other crates in `crates/` are placeholders for the next phases and are not
-published. Each one's doc comment gives its scope.
+`mailo-observe`, `mailo-sasl` and `mailo-test` are placeholders for the next
+phases and are not published. Each one's doc comment gives its scope.
 
 Outside dependencies: `aws-lc-rs` for RSA, Ed25519, SHA-256 and random
-numbers, and, for SMTP and IMAP, the kinetio runtime and `kinetio-http-tls`
+numbers, and, for everything that uses the network, the kinetio runtime and `kinetio-http-tls`
 (rustls on the same aws-lc-rs).
 
 ## Rules the code follows

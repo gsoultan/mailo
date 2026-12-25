@@ -6,7 +6,7 @@ members = ["crates/*"]
 exclude = ["bench"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0"
@@ -19,18 +19,22 @@ categories = ["email", "network-programming"]
 # cryptography, the same one kinetio-http already depends on.
 [workspace.dependencies]
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
-mailo-codec = { path = "crates/mailo-codec", version = "0.1.0" }
-mailo-time = { path = "crates/mailo-time", version = "0.1.0" }
-mailo-addr = { path = "crates/mailo-addr", version = "0.1.0" }
-mailo-mime = { path = "crates/mailo-mime", version = "0.1.0" }
-mailo-dkim = { path = "crates/mailo-dkim", version = "0.1.0" }
-mailo-smtp = { path = "crates/mailo-smtp", version = "0.1.0" }
-mailo-imap = { path = "crates/mailo-imap", version = "0.1.0" }
-mailo-pop3 = { path = "crates/mailo-pop3", version = "0.1.0" }
-mailo-http = { path = "crates/mailo-http", version = "0.1.0" }
-mailo-providers = { path = "crates/mailo-providers", version = "0.1.0" }
-mailo-aws = { path = "crates/mailo-aws", version = "0.1.0" }
-mailo-url = { path = "crates/mailo-url", version = "0.1.0" }
+mailo-codec = { path = "crates/mailo-codec", version = "0.1.1" }
+mailo-time = { path = "crates/mailo-time", version = "0.1.1" }
+mailo-addr = { path = "crates/mailo-addr", version = "0.1.1" }
+mailo-mime = { path = "crates/mailo-mime", version = "0.1.1" }
+mailo-dkim = { path = "crates/mailo-dkim", version = "0.1.1" }
+mailo-smtp = { path = "crates/mailo-smtp", version = "0.1.1" }
+mailo-imap = { path = "crates/mailo-imap", version = "0.1.1" }
+mailo-pop3 = { path = "crates/mailo-pop3", version = "0.1.1" }
+mailo-http = { path = "crates/mailo-http", version = "0.1.1" }
+mailo-providers = { path = "crates/mailo-providers", version = "0.1.1" }
+mailo-aws = { path = "crates/mailo-aws", version = "0.1.1" }
+mailo-url = { path = "crates/mailo-url", version = "0.1.1" }
+mailo-html = { path = "crates/mailo-html", version = "0.1.1" }
+mailo-bounce = { path = "crates/mailo-bounce", version = "0.1.1" }
+mailo-webhook = { path = "crates/mailo-webhook", version = "0.1.1" }
+mailo-template = { path = "crates/mailo-template", version = "0.1.1" }
 # The runtime. Pinned to the branch that adds async DNS, BufStream and the
 # local sync primitives until it is merged and released.
 kinetio = { version = "0.3", default-features = false }
