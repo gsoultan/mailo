@@ -1,0 +1,43 @@
+[package]
+name = "mailo-send"
+description = "The layer above mailo's transports: one Sender trait, shared retries with jittered backoff, a suppression list, RFC 8058 one-click unsubscribe and a background worker, on kinetio."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+kinetio.workspace = true
+mailo-addr.workspace = true
+mailo-mime.workspace = true
+mailo-time.workspace = true
+mailo-url.workspace = true
+mailo-bounce = { workspace = true, optional = true }
+mailo-dkim = { workspace = true, optional = true }
+mailo-imap = { workspace = true, optional = true }
+mailo-pop3 = { workspace = true, optional = true }
+mailo-smtp = { workspace = true, optional = true }
+mailo-webhook = { workspace = true, optional = true }
+
+[features]
+default = []
+## `SmtpSender`: render, DKIM-sign and send through an SMTP pool.
+smtp = ["dep:mailo-smtp", "dep:mailo-dkim"]
+## Retry classification for `mailo-imap` errors.
+imap = ["dep:mailo-imap"]
+## Retry classification for `mailo-pop3` errors.
+pop3 = ["dep:mailo-pop3"]
+## `SuppressionList::record_dsn` and `record_arf`, from raw bounce mail.
+bounce = ["dep:mailo-bounce"]
+## `SuppressionList::record_event`, from provider webhooks.
+webhook = ["dep:mailo-webhook"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

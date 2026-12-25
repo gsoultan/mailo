@@ -435,7 +435,8 @@ impl Client {
         Ok(c)
     }
 
-    /// A closed client that allocates nothing; every call on it fails.
+    /// A closed client; every call on it fails. It allocates only the
+    /// smallest buffers a `BufStream` takes (64 bytes each).
     pub(crate) fn closed() -> Client {
         Client {
             io: BufStream::with_capacity(0, Transport::Closed),
@@ -561,22 +562,27 @@ impl Client {
     /// example from `mailo_mime::Renderer`); line endings are normalised
     /// and dots stuffed here. Recipients the server refuses are reported
     /// in [`Sent::rejected`]; if all are refused nothing is sent.
+    ///
+    /// If this future is dropped before it ends, the message may or may
+    /// not be delivered, and the client is [broken](Self::is_broken).
     pub async fn send(&mut self, env: &Envelope<'_>, message: &[u8]) -> Result<Sent, Error> {
         if self.broken {
             return Err(Error::Protocol("session is broken; open a new connection"));
         }
+        // Until its replies are read the session is out of step, and it
+        // stays so if this future is dropped: the next message would take
+        // this one's replies for its own.
+        self.broken = true;
         let r = self.send_inner(env, message).await;
-        if let Err(e) = &r {
+        self.broken = match &r {
+            Ok(_) | Err(Error::Address(_) | Error::Unsupported(_)) => false,
             // A refused envelope leaves the session usable after RSET; any
             // other failure does not.
-            if matches!(e, Error::Rejected { .. } | Error::NoRecipients(_)) {
-                if self.command(b"RSET\r\n", "RSET", 250).await.is_err() {
-                    self.broken = true;
-                }
-            } else if !matches!(e, Error::Address(_) | Error::Unsupported(_)) {
-                self.broken = true;
+            Err(Error::Rejected { .. } | Error::NoRecipients(_)) => {
+                self.command(b"RSET\r\n", "RSET", 250).await.is_err()
             }
-        }
+            Err(_) => true,
+        };
         r
     }
 
@@ -732,10 +738,12 @@ impl Client {
 
     /// `NOOP`: check the connection is alive.
     pub async fn noop(&mut self) -> Result<(), Error> {
-        let r = self.command(b"NOOP\r\n", "NOOP", 250).await;
-        if r.is_err() {
-            self.broken = true;
+        if self.broken {
+            return Err(Error::Protocol("session is broken; open a new connection"));
         }
+        self.broken = true; // stays so if this future is dropped
+        let r = self.command(b"NOOP\r\n", "NOOP", 250).await;
+        self.broken = r.is_err();
         r
     }
 

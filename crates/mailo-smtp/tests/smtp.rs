@@ -348,6 +348,46 @@ fn garbage_reply_is_an_error_not_a_hang() {
     h.join().unwrap();
 }
 
+/// A send dropped before its replies arrive must not leave its connection
+/// for the next message, which would take those replies for its own.
+#[test]
+fn a_cancelled_send_does_not_poison_the_pool() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let h = thread::spawn(move || {
+        let open = || {
+            let (s, _) = l.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut s = Session::new(s);
+            s.send("220 test\r\n");
+            s.expect("EHLO");
+            s.send("250-test\r\n250 PIPELINING\r\n");
+            s.expect("MAIL");
+            s
+        };
+        // Never answered; kept open until the second is done.
+        let _first = open();
+        let mut s = open();
+        s.expect("RCPT");
+        s.expect("DATA");
+        s.send("250 ok\r\n250 ok\r\n354 go\r\n");
+        s.data();
+        s.send("250 ok\r\n");
+    });
+    run(async {
+        let pool = Pool::new(config(port, Security::None), PoolConfig { max_open: 1, ..PoolConfig::default() });
+        let env = Envelope { from: "a@example.com", to: &["b@example.com"] };
+        let mut c = pool.get().await.unwrap();
+        assert!(kinetio::time::timeout(Duration::from_millis(50), c.send(&env, MSG)).await.is_err());
+        assert!(c.is_broken());
+        assert!(c.noop().await.is_err());
+        drop(c);
+        pool.get().await.unwrap().send(&env, MSG).await.unwrap();
+        assert_eq!((pool.stats().opened, pool.stats().reused), (2, 0));
+    });
+    h.join().unwrap();
+}
+
 #[test]
 fn pool_reuses_a_connection() {
     let (port, h) = server(|mut s| {

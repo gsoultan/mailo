@@ -19,6 +19,7 @@ mailo-codec.workspace = true
 mailo-dkim.workspace = true
 mailo-http.workspace = true
 mailo-mime.workspace = true
+mailo-send.workspace = true
 mailo-smtp.workspace = true
 mailo-time.workspace = true
 

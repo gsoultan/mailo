@@ -220,7 +220,7 @@ impl DerefMut for Pooled {
 
 impl Drop for Pooled {
     fn drop(&mut self) {
-        // A closed placeholder costs no allocation.
+        // The placeholder is nearly free; see `Client::closed`.
         let mut idle = Idle {
             client: std::mem::replace(&mut self.conn.client, Client::closed()),
             born: self.conn.born,

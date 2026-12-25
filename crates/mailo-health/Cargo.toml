@@ -1,0 +1,21 @@
+[package]
+name = "mailo-health"
+description = "Domain health checks for senders: MX, SPF, DKIM and DMARC records looked up and validated, and the published DKIM key compared with the signing key."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+kinetio.workspace = true
+mailo-dkim.workspace = true
+
+[dev-dependencies]
+aws-lc-rs.workspace = true
+
+[lints]
+workspace = true
