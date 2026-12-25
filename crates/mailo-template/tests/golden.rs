@@ -40,7 +40,7 @@ fn check(
 
 #[test]
 fn matches_raymond() {
-    let corpus = include_str!("data/raymond.jsonl");
+    let corpus = include_str!("data/handlebars.jsonl");
     let mut lines = corpus.lines();
     let datas = Data::from_json(lines.next().unwrap()).unwrap();
     let Data::Array(datas) = datas else { panic!("data table") };

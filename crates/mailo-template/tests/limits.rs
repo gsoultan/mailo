@@ -133,6 +133,9 @@ fn go_deep_template_calls_are_an_error() {
         "{{end}}".repeat(99)
     );
     for e in go_errors(&rec) {
+        assert!(e.contains("takes too long or prints too much"), "{e}");
+    }
+    for e in go_errors("{{define \"r\"}}{{if 1}}{{template \"r\" .}}{{end}}{{end}}{{template \"r\" .}}") {
         assert!(e.contains("exceeded maximum template depth"), "{e}");
     }
     let mut chain = String::new();
@@ -145,9 +148,19 @@ fn go_deep_template_calls_are_an_error() {
         );
     }
     chain += "{{define \"t300\"}}end{{end}}{{template \"t0\" .}}";
-    let errs = go_errors(&chain);
-    assert!(errs.first().is_some_and(|e| e.contains("exceeded maximum template depth")), "{errs:?}");
-    assert!(errs.get(1).is_some_and(|e| e.contains("too complex to escape")), "{errs:?}");
+    assert_eq!(go_errors(&chain), ["", ""]);
+    // Each of these is a template of its own for every context, and two
+    // contexts become four in the next.
+    let mut wide = String::new();
+    for i in 0..60 {
+        wide += &format!(
+            "{{{{define \"t{i}\"}}}}{{{{template \"t{0}\"}}}}`${{ {{{{template \"t{0}\"}}}}{{{{end}}}}",
+            i + 1
+        );
+    }
+    wide += "{{define \"t60\"}}{{end}}<script>{{template \"t0\"}}";
+    let errs = go_errors(&wide);
+    assert!(errs.iter().all(|e| !e.is_empty()), "{errs:?}");
 }
 
 #[test]

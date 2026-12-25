@@ -9,22 +9,11 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
-	"path/filepath"
-	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/aymerick/raymond"
 )
-
-type Test struct {
-	name     string
-	input    string
-	data     interface{}
-	privData map[string]interface{}
-	helpers  map[string]interface{}
-	partials map[string]string
-	output   interface{}
-}
 
 // markSafeForPlainText is panmail's, from template_renderer.go.
 func markSafeForPlainText(value any) any {
@@ -110,43 +99,6 @@ func add(name, tpl string, raw any) {
 		return
 	}
 	records = append(records, record{Name: name, Tpl: tpl, Data: string(enc), HTML: h, Text: p})
-}
-
-func addTests(group string, tests []Test) {
-	for _, t := range tests {
-		if len(t.helpers) > 0 || len(t.partials) > 0 || t.privData != nil {
-			continue
-		}
-		add(group+": "+t.name, t.input, t.data)
-	}
-}
-
-func addSpecs() {
-	files, _ := filepath.Glob("specs/*.json")
-	sort.Strings(files)
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			panic(err)
-		}
-		var spec struct {
-			Tests []struct {
-				Name     string         `json:"name"`
-				Template string         `json:"template"`
-				Data     any            `json:"data"`
-				Partials map[string]any `json:"partials"`
-			} `json:"tests"`
-		}
-		if err := json.Unmarshal(b, &spec); err != nil {
-			panic(err)
-		}
-		for _, t := range spec.Tests {
-			if len(t.Partials) > 0 {
-				continue
-			}
-			add("mustache "+filepath.Base(f)+": "+t.Name, t.Template, t.Data)
-		}
-	}
 }
 
 // ---- handwritten cases -------------------------------------------------
@@ -337,6 +289,32 @@ var handwritten = []string{
 	"{{#each items}}{{#each this}}{{@key}}={{this}};{{/each}}|{{/each}}",
 }
 
+// Small cases with data of their own.
+var small = []struct {
+	tpl  string
+	data any
+}{
+	{"{{.}}", 0}, {"{{.}}", false}, {"{{.}}", nil}, {"{{.}}", "a&b"}, {"{{a/b}}", map[string]any{"a": map[string]any{"b": 0}}},
+	{"{{#.}}{{.}},{{/.}}", []any{1, "x", nil}}, {"{{#each .}}{{@index}}{{.}}{{/each}}", []any{true, false}},
+	{"{{a-b}} {{a.b-c}} {{[@x]/y}} {{[a b]/c}}", map[string]any{"a-b": 1, "a": map[string]any{"b-c": 2}, "@x": map[string]any{"y": 3}, "a b": map[string]any{"c": 4}}},
+	{"{{12}} {{1.5}} {{true}} {{\"q r\"}} {{[this]}} {{a/[this]}}", map[string]any{"12": "n", "1.5": "f", "true": "t", "q r": "s", "this": "th", "a": map[string]any{"this": "in"}}},
+	{"{{#\"l\"}}{{.}}{{/\"l\"}}", map[string]any{"l": []any{"a", "b"}}},
+	{"{{#l}}{{#.}}{{.}}{{/.}};{{/l}}", map[string]any{"l": []any{[]any{1, 2}, []any{"a"}}}},
+	{"{{#a}}{{#b}}{{c}}{{../d}}{{../../e}}{{/b}}{{/a}}", map[string]any{"e": "E", "a": []any{map[string]any{"d": "D", "b": []any{map[string]any{"c": "C"}}}}}},
+	{"{{#m}}{{n}}{{^}}{{none}}{{/m}}", map[string]any{"none": "-", "m": map[string]any{}}},
+	{"{{#m}}{{n}}{{else if none}}{{none}}{{else}}fail{{/m}}", map[string]any{"none": "-"}},
+	{"{{#m}}{{n}}{{else if x}}fail{{else unless x}}{{none}}{{/m}}", map[string]any{"none": "-"}},
+	{"{{#m}}\n{{n}}\n{{else if none}}\n{{none}}\n{{^}}\n{{/m}}\n", map[string]any{"none": "-"}},
+	{"{{a.b.c.d}}|{{a.x.c}}", map[string]any{"a": map[string]any{"b": map[string]any{"c": map[string]any{"d": "deep"}}}, "c": "no"}},
+	{" {{^a}} {{! kept }}\n {{/a}} | \n", map[string]any{"a": false}}, {"|\r\n{{#a}}\r\n{{/a}}\r\n|", map[string]any{"a": true}},
+	{"  {{#a}}\nx{{/a}}\n/", map[string]any{"a": true}}, {"x{{#a}}\n/\n  {{/a}}", map[string]any{"a": true}},
+	{"{{^a}}\n- 1\n{{/a}}\n- {{b}}\n{{^a}}\n- 3\n{{/a}}\n", map[string]any{"a": false, "b": 2}},
+	{" {{~a~}} {{a}} {{a}} ", map[string]any{"a": "<"}}, {"1\n{{a~}} \n\n 23\n{{b}}4", nil}, {" \n{{~^if a~}} \nb \n{{~/if~}}\n ", nil},
+	{"{{#if a}} b {{~^~}} c {{/if}}", nil}, {"{{#if a~}} b {{~else}} c {{~/if}}", nil}, {" {{~!-- a --~}} b", nil}, {" {{!-- a --~}} b", nil},
+	{"{{=<% %>=}}(<%a%>)", map[string]any{"a": 1}}, {"{{#each m}}{{@key}}{{this}}{{/each}}", map[string]any{"m": map[string]any{"k": 1e21}}},
+	{"{{{{r}}}} {{a}} {{{{/r}}}}", map[string]any{"r": true, "a": 1}}, {"{{{{r}}}}{{{{/r}}}}", map[string]any{"r": true}},
+}
+
 // ---- random cases ------------------------------------------------------
 
 var paths = []string{
@@ -454,21 +432,58 @@ func (g *gen) body(depth int) string {
 	return b.String()
 }
 
-func main() {
-	addTests("basic", basicTests)
-	addTests("blocks", blocksTests)
-	addTests("builtins", builtinsTests)
-	addTests("data", dataTests)
-	addTests("helpers", helpersTests)
-	addTests("subexpressions", subexpressionsTests)
-	addTests("whitespace", whitespaceControlTests)
-	addSpecs()
-	for i, tpl := range handwritten {
-		add(fmt.Sprintf("handwritten %d", i), tpl, mailData)
+// Tags put together from parts that need not fit.
+var tagParts = []string{
+	"{{", "{{", "{{", "}}", "}}", "}}", "{{{", "}}}", "{{&", "{{#", "{{^", "{{/", "{{else}}", "{{else ", "{{^}}", "{{~", "~}}",
+	"{{!", "{{!--", "--}}", "{{{{", "}}}}", "{{{{/", "{{>", "{{#>", "{{*", "{{#*", "\\", "\\\\", "\\{{", "\\\\{{",
+	"name", "first", "items", "strs", "user", "ok", "no", "if", "with", "each", "unless", "lookup", "equal", "log", "raw",
+	"else", "this", "as", "as |", "as |x y|", "|", "x", "foo-bar", "f:g", "$a", "_b", "é", "a1", "1a", "null", "undefined",
+	".", "..", "../", "./", "/", "@index", "@root", "@", "@../index", "[foo bar]", "[", "]", "[]", "(", ")", "=", "k=1", "k=",
+	"includeZero=true", "\"q\"", "'q'", "\"", "'", "\"a\\\"b\"", `"a\b"`, `'a\b\'"'`, "\"\t\u00a0\x01\"", "'\t'", "'\n'", "\"\n\"", "0", "1", "-1", "1.5", "-", "1.", ".5", "true", "false", "1e3",
+	" ", " ", " ", " ", "\n", "  \n", "\t", "\r\n", "text", "<b>", "{", "}", "~", "#", "!", "%", "&", ";", ",", "*", "+", "?", "`", "^", "<", ">",
+	"{{#if ok}}", "{{/if}}", "{{#each strs}}", "{{/each}}", "{{name}}", "{{this}}", "{{#items}}", "{{/items}}", "{{{{raw}}}}", "{{{{/raw}}}}",
+}
+
+func (g *gen) pieces() string {
+	var b strings.Builder
+	if g.r.Intn(3) > 0 {
+		// One tag, likely to parse.
+		b.WriteString(g.pick([]string{"", "a ", "\n", " "}) + g.pick([]string{"{{", "{{", "{{{", "{{#if ", "{{#with ", "{{lookup ", "{{~", "{{#each "}))
+		for n := g.r.Intn(4) + 1; n > 0; n-- {
+			b.WriteString(g.pick(tagParts))
+		}
+		b.WriteString(g.pick([]string{"}}", "}}", "}}}", "~}}", "}}x{{/if}}", "}}{{this}}{{/with}}", "}}{{@key}}{{this}}{{/each}}"}))
+		return b.String()
 	}
-	g := &gen{r: rand.New(rand.NewSource(1))}
-	for i := 0; i < 2500; i++ {
+	for n := g.r.Intn(9) + 1; n > 0; n-- {
+		b.WriteString(g.pick(tagParts))
+	}
+	return b.String()
+}
+
+func env(name string, or int) int {
+	if n, err := strconv.Atoi(os.Getenv(name)); err == nil {
+		return n
+	}
+	return or
+}
+
+func main() {
+	seed, n := env("SEED", 1), env("N", 2500)
+	if n == 2500 {
+		for i, tpl := range handwritten {
+			add(fmt.Sprintf("handwritten %d", i), tpl, mailData)
+		}
+		for i, c := range small {
+			add(fmt.Sprintf("small %d", i), c.tpl, c.data)
+		}
+	}
+	g := &gen{r: rand.New(rand.NewSource(int64(seed)))}
+	for i := 0; i < n; i++ {
 		add(fmt.Sprintf("random %d", i), g.body(0), mailData)
+	}
+	for i := 0; i < n; i++ {
+		add(fmt.Sprintf("pieces %d", i), g.pieces(), mailData)
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetEscapeHTML(false)

@@ -19,7 +19,7 @@ struct Entry {
     /// The Go source with its method calls rewritten, if it has any.
     rewrite: Option<Option<Box<str>>>,
     method: [Option<Result<GoTemplate, String>>; 2],
-    /// raymond's parse; `None` inside when raymond cannot parse it.
+    /// `None` inside when it is not valid Handlebars.
     hb: Option<Option<Handlebars>>,
     go: [Option<Result<GoTemplate, String>>; 2],
 }
@@ -40,7 +40,7 @@ impl Entry {
 ///    `formatDate` and `inZone` and goes to Go's engine first. If it parses
 ///    as Go, its result is final: a failure there is an error, not a reason
 ///    to let Handlebars render the date as nothing.
-/// 2. Handlebars (the raymond port). With `html` false, data strings are
+/// 2. Handlebars. With `html` false, data strings are
 ///    not HTML-escaped, as panmail renders subjects and text bodies.
 /// 3. Go's text/template, or html/template when `html` is true.
 ///
@@ -98,7 +98,7 @@ impl Renderer {
     ) -> Result<String, Error> {
         let mut out = Vec::new();
         self.render(tpl, data, html, &mut out, scratch)?;
-        Ok(String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+        Ok(crate::into_string(out))
     }
 
     fn entry(&mut self, tpl: &str) -> &mut Entry {
@@ -325,7 +325,7 @@ fn go_path(p: &str) -> String {
 /// `goStringArg`.
 fn go_string_arg(a: &str) -> String {
     if (a.starts_with('\'') || a.starts_with('`')) && a.len() >= 2 {
-        return crate::gotpl::fmt::quote(a.get(1..a.len() - 1).unwrap_or(""));
+        return crate::gotemplate::text::quote(a.get(1..a.len() - 1).unwrap_or(""));
     }
     a.to_owned()
 }

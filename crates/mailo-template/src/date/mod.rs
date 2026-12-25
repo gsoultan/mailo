@@ -1,77 +1,46 @@
-//! panmail's date helpers: `formatDate` and `inZone`, which back the
-//! `{{ .created_at.Format "2026-12-01" }}` and `{{ .start_at.In
-//! "Asia/Jakarta" }}` calls in templates (panmail's `template_time.go`), on
-//! a port of Go's `time.Format`, `time.Parse` and zone database reading.
+//! Dates in templates: panmail's `formatDate` and `inZone` helpers, and the
+//! calendar, layouts and time zones they stand on.
 //!
-//! Zones are read from the system zoneinfo (or the directory named by
-//! `ZONEINFO`), as Go reads them; panmail also embeds a copy, which this
-//! does not. The local zone is taken to be UTC, as on a server without a
-//! TZ setting.
+//! A layout can be a name (`date`, `long`), tokens (`DD/MM/YYYY`), an example
+//! date, or an example in the style of Go's `time` package.
 
-mod cal;
+mod civil;
 mod layout;
-mod tz;
+mod zone;
+
+use std::sync::{Arc, OnceLock};
+
+use layout::Layout;
+use zone::{Abbrev, Zone};
 
 use crate::{Data, Error};
-use std::sync::Arc;
 
-/// A zone name kept inline: the abbreviations a timestamp can carry are
-/// short. Longer ones go to the heap.
+/// Where a moment is read.
 #[derive(Debug, Clone)]
-enum Name {
-    Inline([u8; 15], u8),
-    Heap(Box<str>),
-}
-
-impl Name {
-    fn new(s: &[u8]) -> Name {
-        let mut buf = [0u8; 15];
-        match buf.get_mut(..s.len()) {
-            Some(dst) => {
-                dst.copy_from_slice(s);
-                Name::Inline(buf, s.len() as u8)
-            }
-            None => Name::Heap(Box::from(String::from_utf8_lossy(s).as_ref())),
-        }
-    }
-
-    fn as_str(&self) -> &str {
-        match self {
-            Name::Inline(b, n) => core::str::from_utf8(b.get(..*n as usize).unwrap_or_default()).unwrap_or(""),
-            Name::Heap(s) => s,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-enum Loc {
+enum Where {
     Utc,
-    Fixed(Name, i32),
-    Zone(Arc<tz::Tz>),
+    /// An offset that came with the text, and its name if it had one.
+    Fixed(Abbrev, i32),
+    Zone(Arc<Zone>),
 }
 
-impl Loc {
-    fn fixed(name: &[u8], offset: i32) -> Loc {
-        Loc::Fixed(Name::new(name), offset)
-    }
-}
-
+/// The calendar arithmetic cannot overflow within this many seconds of 1970,
+/// which is 250 million years.
 const MAX_SEC: i64 = 8_000_000_000_000_000;
 
-/// An instant and the zone it is read in, as Go's `time.Time`.
+/// A moment, and the time zone to show it in.
 #[derive(Debug, Clone)]
 pub struct Time {
     sec: i64,
     nsec: u32,
-    loc: Loc,
+    place: Where,
 }
 
 impl Time {
-    /// From Unix seconds and nanoseconds, in UTC. Seconds are held to
-    /// within 250 million years of 1970, where the calendar arithmetic
-    /// cannot overflow (Go's own wraps around past 292 billion years).
+    /// From Unix seconds and nanoseconds, in UTC. Seconds are held to within
+    /// 250 million years of 1970, and nanoseconds to below one second.
     pub fn from_unix(sec: i64, nsec: u32) -> Time {
-        Time { sec: sec.clamp(-MAX_SEC, MAX_SEC), nsec: nsec.min(999_999_999), loc: Loc::Utc }
+        Time { sec: sec.clamp(-MAX_SEC, MAX_SEC), nsec: nsec.min(999_999_999), place: Where::Utc }
     }
 
     /// Unix seconds.
@@ -79,70 +48,119 @@ impl Time {
         self.sec
     }
 
-    /// The zone abbreviation and offset in effect at this instant.
-    fn zone(&self) -> (&str, i32) {
-        match &self.loc {
-            Loc::Utc => ("UTC", 0),
-            Loc::Fixed(name, off) => (name.as_str(), *off),
-            Loc::Zone(tz) => {
-                let l = tz.lookup(self.sec);
-                (l.name, l.offset)
-            }
-        }
-    }
-
-    /// The same instant read in `zone` (an IANA name, "UTC" or "").
-    pub fn in_zone(&self, zone: &str) -> Result<Time, Error> {
-        Ok(Time { loc: load_location(zone)?, ..self.clone() })
-    }
-
-    /// Go's `Time.Format` with this exact Go layout.
-    pub fn format_go(&self, layout: &str, out: &mut Vec<u8>) {
-        layout::format(self, layout, out);
-    }
-
-    /// panmail's `zonedTime.Format`: the layout as an author writes it
-    /// (a name such as "date", a token layout such as "DD/MM/YYYY", an
-    /// example date, or a Go layout).
-    pub fn format(&self, layout: &str, out: &mut Vec<u8>) {
-        with_compiled(layout, |c| c.format(self, out));
-    }
-
-    /// Go's `time.Parse` with this exact Go layout, the local zone taken
-    /// as UTC. `None` where Go returns an error.
-    pub fn parse_go(layout: &str, value: &str) -> Option<Time> {
-        layout::parse(layout, value)
-    }
-
-    /// The calendar fields in this time's zone: year, month (1-12), day,
-    /// hour, minute, second, day of the year (1-366), weekday (0 = Sunday).
-    pub(crate) fn fields(&self) -> [i64; 8] {
-        let (_, offset) = self.zone();
-        let local = self.sec + i64::from(offset);
-        let days = local.div_euclid(86_400);
-        let secs = local.rem_euclid(86_400);
-        let (y, m, d) = cal::civil_from_days(days);
-        let yday = days - cal::days_from_civil(y, 1, 1) + 1;
-        [y, m, d, secs / 3600, secs / 60 % 60, secs % 60, yday, cal::weekday(days)]
-    }
-
     /// Nanoseconds within the second.
     pub(crate) fn nanosecond(&self) -> u32 {
         self.nsec
     }
 
-    /// Go's `Time.String`.
+    /// The same moment read in `zone` (an IANA name, "UTC" or "").
+    pub fn in_zone(&self, zone: &str) -> Result<Time, Error> {
+        Ok(Time { place: load_location(zone)?, ..*self })
+    }
+
+    /// Append the time in the layout an example in the style of Go's `time`
+    /// package gives, such as `Jan 2, 2006 15:04`.
+    pub fn format_go(&self, layout: &str, out: &mut Vec<u8>) {
+        Layout::new(layout).write(self, out);
+    }
+
+    /// Append the time in a layout as an author writes it: a name such as
+    /// "date", tokens such as "DD/MM/YYYY", an example date, or what
+    /// [`Time::format_go`] takes.
+    pub fn format(&self, layout: &str, out: &mut Vec<u8>) {
+        with_layout(layout, |l| l.write(self, out));
+    }
+
+    /// Read `value` in exactly the layout [`Time::format_go`] would write.
+    /// Without a zone it is taken as UTC.
+    pub fn parse_go(layout: &str, value: &str) -> Option<Time> {
+        Layout::new(layout).read(value)
+    }
+
+    /// Append the time in full: `2006-01-02 15:04:05.999999999 -0700 MST`.
     pub fn write_string(&self, out: &mut Vec<u8>) {
-        layout::format(self, "2006-01-02 15:04:05.999999999 -0700 MST", out);
+        static FULL: OnceLock<Layout> = OnceLock::new();
+        FULL.get_or_init(|| Layout::new("2006-01-02 15:04:05.999999999 -0700 MST")).write(self, out);
+    }
+
+    /// The zone's abbreviation, if it has one, and its offset in seconds.
+    fn zone(&self) -> (&[u8], i32) {
+        match &self.place {
+            Where::Utc => (b"UTC", 0),
+            Where::Fixed(name, offset) => (name.as_bytes(), *offset),
+            Where::Zone(zone) => {
+                let period = zone.at(self.sec);
+                (period.name.as_bytes(), period.offset)
+            }
+        }
+    }
+
+    /// The IANA name of the zone; empty for an offset that came with the text.
+    pub(crate) fn zone_name(&self) -> &str {
+        match &self.place {
+            Where::Utc => "UTC",
+            Where::Fixed(..) => "",
+            Where::Zone(zone) => &zone.name,
+        }
+    }
+
+    /// Whether it is the same moment, shown in the same zone.
+    pub(crate) fn same(&self, other: &Time) -> bool {
+        let zones = || self.zone_name() == other.zone_name() && self.zone() == other.zone();
+        self.sec == other.sec && self.nsec == other.nsec && zones()
+    }
+
+    /// The calendar and clock where the time is read.
+    pub(crate) fn clock(&self) -> Clock<'_> {
+        let (zone, offset) = self.zone();
+        let local = self.sec + i64::from(offset);
+        let (days, second) = (local.div_euclid(86_400), local.rem_euclid(86_400) as u32);
+        let civil::Date { year, month, day } = civil::date(days);
+        Clock {
+            days,
+            year,
+            month: month.into(),
+            day: day.into(),
+            hour: second / 3_600,
+            minute: second / 60 % 60,
+            second: second % 60,
+            offset,
+            zone,
+        }
     }
 }
 
-fn load_location(name: &str) -> Result<Loc, Error> {
-    if name.is_empty() || name == "UTC" || name == "Local" {
-        return Ok(Loc::Utc);
+/// What a calendar and a clock on the wall show.
+pub(crate) struct Clock<'a> {
+    days: i64,
+    pub year: i64,
+    pub month: u32,
+    pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
+    pub second: u32,
+    offset: i32,
+    zone: &'a [u8],
+}
+
+impl Clock<'_> {
+    /// From 1.
+    pub fn year_day(&self) -> u32 {
+        (self.days - civil::days(self.year, 1, 1) + 1) as u32
     }
-    match tz::load(name) {
-        Some(tz) => Ok(Loc::Zone(tz)),
+
+    /// 0 for Sunday.
+    pub fn weekday(&self) -> u32 {
+        civil::weekday(self.days).into()
+    }
+}
+
+fn load_location(name: &str) -> Result<Where, Error> {
+    if name.is_empty() || name == "UTC" || name == "Local" {
+        return Ok(Where::Utc);
+    }
+    match zone::load(name) {
+        Some(zone) => Ok(Where::Zone(zone)),
         None => Err(Error::Render(format!(
             "{} is not a known time zone; use an IANA name such as Asia/Jakarta",
             quote_for_error(name)
@@ -157,7 +175,8 @@ fn quote_for_error(v: &str) -> String {
         end -= 1;
     }
     let cut = v.get(..end).unwrap_or("");
-    if end < v.len() { format!("{cut:?}...") } else { format!("{cut:?}") }
+    let dots = if end < v.len() { "..." } else { "" };
+    format!("{}{dots}", crate::gotemplate::text::quote(cut))
 }
 
 /// A value handed to `formatDate` or `inZone` from a Go template.
@@ -193,7 +212,7 @@ pub(crate) fn format_date_arg(
 ) -> Result<(), Error> {
     let mut when = as_time_arg(value)?;
     if let Some(z) = zone.filter(|z| !z.is_empty()) {
-        when.loc = load_location(z)?;
+        when.place = load_location(z)?;
     }
     when.format(layout, out);
     Ok(())
@@ -202,7 +221,7 @@ pub(crate) fn format_date_arg(
 /// `inZone` over a template value.
 pub(crate) fn in_zone_arg(value: TimeArg<'_>, zone: &str) -> Result<Time, Error> {
     let mut when = as_time_arg(value)?;
-    when.loc = load_location(zone)?;
+    when.place = load_location(zone)?;
     Ok(when)
 }
 
@@ -234,7 +253,7 @@ fn from_unix(n: f64) -> Result<Time, Error> {
         Ok(Time::from_unix(ms.div_euclid(1000), (ms.rem_euclid(1000) * 1_000_000) as u32))
     } else {
         let mut v = Vec::new();
-        crate::value::write_float_g(n, &mut v);
+        crate::number::write_g(n, &mut v);
         Err(Error::Render(format!(
             "{} is not a Unix timestamp in seconds or milliseconds; send the date as RFC 3339, like 2026-12-01T09:30:00Z",
             String::from_utf8_lossy(&v)
@@ -275,15 +294,17 @@ fn parse_timestamp(s: &str) -> Option<Time> {
     let b = s.as_bytes();
     let range = match (b.get(4), b.get(7), b.get(10)) {
         (Some(b'-'), Some(b'-'), Some(b'T')) => 0..3,
+        // With a zone it would be longer than this, or end in `Z`.
+        (Some(b'-'), Some(b'-'), Some(b' ')) if s.len() <= 19 && !s.ends_with('Z') => 6..8,
         (Some(b'-'), Some(b'-'), Some(b' ')) => 3..8,
         (Some(b'-'), Some(b'-'), None) => 8..9,
         (Some(b'-'), _, _) => 0..0,
         (Some(b'/'), _, _) => 9..10,
         _ => 10..12,
     };
-    static COMPILED: std::sync::OnceLock<Vec<layout::Compiled>> = std::sync::OnceLock::new();
-    let compiled = COMPILED.get_or_init(|| INPUT_LAYOUTS.iter().map(|l| layout::Compiled::new(l)).collect());
-    compiled.get(range).unwrap_or_default().iter().find_map(|l| l.parse(s))
+    static LAYOUTS: OnceLock<Vec<Layout>> = OnceLock::new();
+    let layouts = LAYOUTS.get_or_init(|| INPUT_LAYOUTS.iter().map(|l| Layout::new(l)).collect());
+    layouts.get(range).unwrap_or_default().iter().find_map(|l| l.read(s))
 }
 
 const NAMED: [(&str, &str); 11] = [
@@ -354,7 +375,7 @@ const EXAMPLE_LAYOUTS: [&str; 26] = [
     "2006",
 ];
 
-/// Go's `strings.TrimSpace`.
+/// `layout` without the white space around it.
 fn trim_space(s: &str) -> &str {
     s.trim_matches(char::is_whitespace)
 }
@@ -372,31 +393,29 @@ fn lower_eq(s: &str, name: &str) -> bool {
     }
 }
 
-/// panmail's `goLayout`, handing the Go layout to `f`. A token layout is
-/// translated into a stack buffer, so this allocates nothing.
-/// Layouts a thread has formatted with, resolved and cut into chunks:
-/// templates use a handful, over and over. Long layouts are not kept.
+/// Layouts a thread has formatted with, resolved and cut up: templates use a
+/// handful, over and over. Long layouts are not kept.
 const CACHED_LAYOUTS: usize = 64;
 const CACHED_LAYOUT_LEN: usize = 128;
 
-type LayoutCache = (Vec<(Box<str>, layout::Compiled)>, usize);
+type LayoutCache = (Vec<(Box<str>, Layout)>, usize);
 
 thread_local! {
     static LAYOUTS: std::cell::RefCell<LayoutCache> =
         const { std::cell::RefCell::new((Vec::new(), 0)) };
 }
 
-fn with_compiled(layout: &str, f: impl FnOnce(&layout::Compiled)) {
+fn with_layout(layout: &str, f: impl FnOnce(&Layout)) {
     LAYOUTS.with(|cell| {
         let Ok(mut cache) = cell.try_borrow_mut() else {
-            return f(&with_go_layout(layout, layout::Compiled::new));
+            return f(&with_go_layout(layout, Layout::new));
         };
         let (entries, next) = &mut *cache;
         let at = match entries.iter().position(|(k, _)| **k == *layout) {
             Some(at) => at,
-            None if layout.len() > CACHED_LAYOUT_LEN => return f(&with_go_layout(layout, layout::Compiled::new)),
+            None if layout.len() > CACHED_LAYOUT_LEN => return f(&with_go_layout(layout, Layout::new)),
             None => {
-                let entry = (Box::from(layout), with_go_layout(layout, layout::Compiled::new));
+                let entry = (Box::from(layout), with_go_layout(layout, Layout::new));
                 if entries.len() < CACHED_LAYOUTS {
                     entries.push(entry);
                     entries.len() - 1
@@ -411,11 +430,12 @@ fn with_compiled(layout: &str, f: impl FnOnce(&layout::Compiled)) {
         };
         match entries.get(at) {
             Some((_, c)) => f(c),
-            None => f(&with_go_layout(layout, layout::Compiled::new)),
+            None => f(&with_go_layout(layout, Layout::new)),
         }
     });
 }
 
+/// panmail's `goLayout`, handing the layout it settles on to `f`.
 fn with_go_layout<T>(layout: &str, f: impl FnOnce(&str) -> T) -> T {
     let trimmed = trim_space(layout);
     if trimmed.is_empty() {
@@ -430,7 +450,7 @@ fn with_go_layout<T>(layout: &str, f: impl FnOnce(&str) -> T) -> T {
             return f(l);
         }
     }
-    if let Some(l) = EXAMPLE_LAYOUTS.iter().find(|c| layout::parse(c, layout).is_some()) {
+    if let Some(l) = EXAMPLE_LAYOUTS.iter().find(|l| Layout::new(l).read(layout).is_some()) {
         return f(l);
     }
     f(layout)
@@ -468,7 +488,7 @@ fn token_layout(layout: &str, buf: &mut [u8]) -> Option<usize> {
 pub fn format_date(value: &Data, layout: &str, zone: Option<&str>, out: &mut Vec<u8>) -> Result<(), Error> {
     let mut when = as_time(value)?;
     if let Some(z) = zone.filter(|z| !z.is_empty()) {
-        when.loc = load_location(z)?;
+        when.place = load_location(z)?;
     }
     when.format(layout, out);
     Ok(())
@@ -477,7 +497,7 @@ pub fn format_date(value: &Data, layout: &str, zone: Option<&str>, out: &mut Vec
 /// panmail's `inZone`: `value` read in `zone`.
 pub fn in_zone(value: &Data, zone: &str) -> Result<Time, Error> {
     let mut when = as_time(value)?;
-    when.loc = load_location(zone)?;
+    when.place = load_location(zone)?;
     Ok(when)
 }
 
