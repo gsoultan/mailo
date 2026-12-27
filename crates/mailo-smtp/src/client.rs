@@ -564,7 +564,7 @@ impl Client {
             Credentials::OAuthBearer { user, token } | Credentials::OAuth2 { user, token }
                 if m.oauth_bearer && (!m.xoauth2 || matches!(cred, Credentials::OAuthBearer { .. })) =>
             {
-                proto::auth_oauth_bearer(&mut self.out, user, token, &mut self.scratch).map_err(sasl_error)?;
+                proto::try_auth_oauth_bearer(&mut self.out, user, token, &mut self.scratch).map_err(sasl_error)?;
                 match self.send_secret("AUTH", 235).await {
                     // An error challenge, to be answered with ^A (RFC 7628
                     // §3.2.3) before the final reply.
@@ -577,7 +577,7 @@ impl Client {
                 if !m.xoauth2 {
                     return Err(Error::Unsupported("AUTH XOAUTH2 or OAUTHBEARER"));
                 }
-                proto::auth_xoauth2(&mut self.out, user, token, &mut self.scratch).map_err(sasl_error)?;
+                proto::try_auth_xoauth2(&mut self.out, user, token, &mut self.scratch).map_err(sasl_error)?;
                 match self.send_secret("AUTH", 235).await {
                     // An error challenge: an empty line ends the exchange
                     // and fetches the final (failure) reply.
@@ -586,7 +586,7 @@ impl Client {
                 }
             }
             Credentials::Password { user, pass } if m.plain => {
-                proto::auth_plain(&mut self.out, user, pass, &mut self.scratch).map_err(sasl_error)?;
+                proto::try_auth_plain(&mut self.out, user, pass, &mut self.scratch).map_err(sasl_error)?;
                 self.send_secret("AUTH", 235).await
             }
             Credentials::Password { user, pass } if m.login => {
