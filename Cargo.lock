@@ -230,6 +230,7 @@ dependencies = [
  "kinetio",
  "kinetio-http-tls",
  "mailo-codec",
+ "mailo-sasl",
  "mailo-smtp",
  "mailo-time",
 ]
@@ -260,6 +261,7 @@ dependencies = [
  "kinetio",
  "kinetio-http-tls",
  "mailo-codec",
+ "mailo-sasl",
  "mailo-smtp",
 ]
 
@@ -296,6 +298,9 @@ dependencies = [
 [[package]]
 name = "mailo-sasl"
 version = "0.1.1"
+dependencies = [
+ "mailo-codec",
+]
 
 [[package]]
 name = "mailo-send"
@@ -321,6 +326,7 @@ dependencies = [
  "kinetio",
  "kinetio-http-tls",
  "mailo-codec",
+ "mailo-sasl",
 ]
 
 [[package]]

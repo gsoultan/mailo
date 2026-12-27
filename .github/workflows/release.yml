@@ -2,7 +2,7 @@ name: Publish
 
 # Publishes every mailo crate to crates.io when a release tag (v1.2.3) is
 # pushed. `cargo publish --workspace` uploads them in dependency order and
-# skips crates marked `publish = false` (the placeholders); the bench
+# skips any crate marked `publish = false`; the bench
 # crate is outside the workspace, so it is never published. Crates whose
 # version is already on crates.io are left out, so a run that stopped halfway
 # can simply be run again.
