@@ -11,9 +11,9 @@ name: Publish
 # `package` to publish only that one, e.g. mailo-smtp.
 #
 # Logs in to crates.io with trusted publishing, so no token is stored here.
-# Every crate must list this repository and publish.yml under Settings >
-# Trusted Publishing on crates.io. crates.io allows that only once a crate
-# exists, so publish a new crate's first version by hand
+# Every crate must list this repository, release.yml and the environment
+# `release` under Settings > Trusted Publishing on crates.io. crates.io allows
+# that only once a crate exists, so publish a new crate's first version by hand
 # (`cargo publish -p <crate>`, with your own token), then set it up there.
 
 on:
@@ -37,6 +37,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-24.04
+    environment: release # crates.io checks this name
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
