@@ -10,8 +10,11 @@ name: Publish
 # Run it by hand (Actions > Publish > Run workflow) and name a crate in
 # `package` to publish only that one, e.g. mailo-smtp.
 #
-# Needs a crates.io API token (scopes: publish-new, publish-update) stored
-# as the CRATES_IO_TOKEN repository secret.
+# Logs in to crates.io with trusted publishing, so no token is stored here.
+# Every crate must list this repository and publish.yml under Settings >
+# Trusted Publishing on crates.io. crates.io allows that only once a crate
+# exists, so publish a new crate's first version by hand
+# (`cargo publish -p <crate>`, with your own token), then set it up there.
 
 on:
   push:
@@ -25,6 +28,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write # to log in to crates.io
 
 concurrency:
   group: publish
@@ -45,39 +49,45 @@ jobs:
             echo "::error::Cargo.toml is version $version but the release tag is $GITHUB_REF_NAME"
             exit 1
           fi
+      - name: Check that every crate already exists on crates.io
+        run: |
+          missing=()
+          while read -r name; do
+            if [ -n "$PACKAGE" ] && [ "$name" != "$PACKAGE" ]; then continue; fi
+            path="${name:0:2}/${name:2:2}/${name}"
+            if ! curl -sf --retry 3 -o /dev/null "https://index.crates.io/${path}"; then
+              missing+=("$name")
+            fi
+          done < <(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.publish != []) | .name')
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Not on crates.io yet, so trusted publishing can't publish them: ${missing[*]}. Publish their first version by hand, then add trusted publishing to each."
+            exit 1
+          fi
+        env:
+          PACKAGE: ${{ inputs.package }}
       - run: cargo test --workspace --release --locked
+      # After the tests, because the login lasts only 30 minutes.
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
       - name: Publish one crate
         if: inputs.package != ''
         run: cargo publish -p "$PACKAGE" --locked
         env:
           PACKAGE: ${{ inputs.package }}
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
       - name: Publish (in dependency order, skipping versions already out)
         if: inputs.package == ''
-        # crates.io lets an account publish only a few new crates in a burst,
-        # then about one every 10 minutes, and answers 429 past that. Wait it
-        # out and carry on from where it stopped.
-        timeout-minutes: 180
         run: |
-          for attempt in $(seq 1 15); do
-            excludes=()
-            while read -r name version; do
-              path="${name:0:2}/${name:2:2}/${name}"
-              if curl -sf "https://index.crates.io/${path}" | grep -q "\"vers\":\"${version}\""; then
-                echo "$name $version is already on crates.io; skipping it"
-                excludes+=(--exclude "$name")
-              fi
-            done < <(cargo metadata --no-deps --format-version 1 \
-              | jq -r '.packages[] | select(.publish != []) | "\(.name) \(.version)"')
-            if cargo publish --workspace --locked "${excludes[@]}" 2>&1 | tee publish.log; [ "${PIPESTATUS[0]}" -eq 0 ]; then
-              exit 0
+          excludes=()
+          while read -r name version; do
+            path="${name:0:2}/${name:2:2}/${name}"
+            if curl -sf "https://index.crates.io/${path}" | grep -q "\"vers\":\"${version}\""; then
+              echo "$name $version is already on crates.io; skipping it"
+              excludes+=(--exclude "$name")
             fi
-            if ! grep -q "429 Too Many Requests" publish.log; then
-              exit 1
-            fi
-            echo "::notice::crates.io rate limit hit (attempt $attempt); waiting 10 minutes"
-            sleep 600
-          done
-          exit 1
+          done < <(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.publish != []) | "\(.name) \(.version)"')
+          cargo publish --workspace --locked "${excludes[@]}"
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
