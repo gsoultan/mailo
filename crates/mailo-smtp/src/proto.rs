@@ -364,52 +364,50 @@ pub fn rcpt_to(out: &mut Vec<u8>, addr: &str) {
     out.extend_from_slice(b">\r\n");
 }
 
-/// `AUTH PLAIN <base64(\0user\0pass)>`, built in `scratch`.
-pub fn auth_plain(out: &mut Vec<u8>, user: &str, pass: &str, scratch: &mut Vec<u8>) {
+/// `AUTH <mech> <base64(msg)>`, where `build` writes the mechanism's
+/// message into `scratch`, which is wiped after.
+fn auth_line(
+    out: &mut Vec<u8>,
+    mech: &[u8],
+    scratch: &mut Vec<u8>,
+    build: impl FnOnce(&mut Vec<u8>) -> Result<(), mailo_sasl::Error>,
+) -> Result<(), mailo_sasl::Error> {
     scratch.clear();
-    scratch.push(0);
-    scratch.extend_from_slice(user.as_bytes());
-    scratch.push(0);
-    scratch.extend_from_slice(pass.as_bytes());
-    out.extend_from_slice(b"AUTH PLAIN ");
-    mailo_codec::base64_encode(scratch, out);
-    out.extend_from_slice(b"\r\n");
+    let r = build(scratch);
+    if r.is_ok() {
+        out.extend_from_slice(b"AUTH ");
+        out.extend_from_slice(mech);
+        out.push(b' ');
+        mailo_codec::base64_encode(scratch, out);
+        out.extend_from_slice(b"\r\n");
+    }
     wipe(scratch);
+    r
+}
+
+/// `AUTH PLAIN <base64(\0user\0pass)>`, built in `scratch`.
+pub fn auth_plain(out: &mut Vec<u8>, user: &str, pass: &str, scratch: &mut Vec<u8>) -> Result<(), mailo_sasl::Error> {
+    auth_line(out, b"PLAIN", scratch, |m| mailo_sasl::plain("", user, pass, m))
 }
 
 /// `AUTH XOAUTH2 <base64(user=..^Aauth=Bearer ..^A^A)>`.
-pub fn auth_xoauth2(out: &mut Vec<u8>, user: &str, token: &str, scratch: &mut Vec<u8>) {
-    scratch.clear();
-    scratch.extend_from_slice(b"user=");
-    scratch.extend_from_slice(user.as_bytes());
-    scratch.extend_from_slice(b"\x01auth=Bearer ");
-    scratch.extend_from_slice(token.as_bytes());
-    scratch.extend_from_slice(b"\x01\x01");
-    out.extend_from_slice(b"AUTH XOAUTH2 ");
-    mailo_codec::base64_encode(scratch, out);
-    out.extend_from_slice(b"\r\n");
-    wipe(scratch);
+pub fn auth_xoauth2(
+    out: &mut Vec<u8>,
+    user: &str,
+    token: &str,
+    scratch: &mut Vec<u8>,
+) -> Result<(), mailo_sasl::Error> {
+    auth_line(out, b"XOAUTH2", scratch, |m| mailo_sasl::xoauth2(user, token, m))
 }
 
 /// `AUTH OAUTHBEARER <base64(n,a=..,^Aauth=Bearer ..^A^A)>` (RFC 7628).
-pub fn auth_oauth_bearer(out: &mut Vec<u8>, user: &str, token: &str, scratch: &mut Vec<u8>) {
-    scratch.clear();
-    scratch.extend_from_slice(b"n,a=");
-    for b in user.bytes() {
-        // RFC 5801 §4: these two would end the name.
-        match b {
-            b',' => scratch.extend_from_slice(b"=2C"),
-            b'=' => scratch.extend_from_slice(b"=3D"),
-            b => scratch.push(b),
-        }
-    }
-    scratch.extend_from_slice(b",\x01auth=Bearer ");
-    scratch.extend_from_slice(token.as_bytes());
-    scratch.extend_from_slice(b"\x01\x01");
-    out.extend_from_slice(b"AUTH OAUTHBEARER ");
-    mailo_codec::base64_encode(scratch, out);
-    out.extend_from_slice(b"\r\n");
-    wipe(scratch);
+pub fn auth_oauth_bearer(
+    out: &mut Vec<u8>,
+    user: &str,
+    token: &str,
+    scratch: &mut Vec<u8>,
+) -> Result<(), mailo_sasl::Error> {
+    auth_line(out, b"OAUTHBEARER", scratch, |m| mailo_sasl::oauth_bearer(user, token, m))
 }
 
 /// One base64 line (for AUTH LOGIN's answers).
@@ -418,16 +416,8 @@ pub fn base64_line(out: &mut Vec<u8>, data: &[u8]) {
     out.extend_from_slice(b"\r\n");
 }
 
-/// Overwrite a buffer that held a secret.
-pub fn wipe(buf: &mut Vec<u8>) {
-    for b in buf.iter_mut() {
-        // A volatile-free wipe: good enough to keep secrets out of reused
-        // buffers; the compiler cannot drop it because the buffer is read
-        // again later.
-        *b = 0;
-    }
-    buf.clear();
-}
+/// Zero a buffer that held a secret and empty it.
+pub use mailo_sasl::wipe;
 
 /// Append `msg` as DATA content: line endings normalised to CRLF, lines
 /// that start with `.` doubled (RFC 5321 §4.5.2), and the `CRLF.CRLF`
@@ -571,7 +561,7 @@ mod tests {
         );
 
         let (mut out, mut s) = (Vec::new(), Vec::new());
-        auth_plain(&mut out, "user", "pass", &mut s);
+        auth_plain(&mut out, "user", "pass", &mut s).unwrap();
         assert_eq!(out, b"AUTH PLAIN AHVzZXIAcGFzcw==\r\n");
         assert!(s.is_empty());
     }

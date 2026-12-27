@@ -962,24 +962,16 @@ fn proto_wipe(buf: &mut Vec<u8>) {
 /// Split decoded credentials into a [`Login`]; `None` if not UTF-8 or not
 /// shaped as the mechanism requires.
 fn split_login(mech: Mechanism, secret: &[u8]) -> Option<Login<'_>> {
-    let s = core::str::from_utf8(secret).ok()?;
-    match mech {
-        Mechanism::Plain => {
-            let mut parts = s.splitn(3, '\0');
-            let (authzid, user, pass) = (parts.next()?, parts.next()?, parts.next()?);
-            if user.is_empty() || pass.contains('\0') {
-                return None;
-            }
-            Some(Login { mechanism: mech, authzid, user, pass })
-        }
+    let p = match mech {
+        Mechanism::Plain => mailo_sasl::parse_plain(secret),
         Mechanism::Login => {
-            let (user, pass) = s.split_once('\0')?;
-            if user.is_empty() || pass.contains('\0') {
-                return None;
-            }
-            Some(Login { mechanism: mech, authzid: "", user, pass })
+            let at = secret.iter().position(|b| *b == 0)?;
+            let (user, pass) = secret.split_at(at);
+            mailo_sasl::parse_login(user, pass.get(1..)?)
         }
     }
+    .ok()?;
+    Some(Login { mechanism: mech, authzid: p.authzid, user: p.user, pass: p.pass })
 }
 
 /// One connection's buffers and protocol state.

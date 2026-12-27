@@ -460,7 +460,7 @@ impl Client {
             }
         }
         if let Some(cred) = credentials {
-            if !c.tls && !cfg.allow_plaintext_auth {
+            if mailo_sasl::require_tls(c.tls, cfg.allow_plaintext_auth).is_err() {
                 return Err(Error::Unsupported("AUTH without TLS (set allow_plaintext_auth to permit it)"));
             }
             c.auth(cred).await?;
@@ -552,21 +552,19 @@ impl Client {
     async fn auth(&mut self, cred: &Credentials) -> Result<(), Error> {
         let m = self.ext.auth;
         self.out.clear();
-        // These would end a field of the SASL message early.
-        let clean = match cred {
-            Credentials::Password { user, pass } => !user.contains('\0') && !pass.contains('\0'),
+        // A separator inside a field would end it early.
+        match cred {
+            Credentials::Password { user, pass } => mailo_sasl::check_password(user, pass),
             Credentials::OAuth2 { user, token } | Credentials::OAuthBearer { user, token } => {
-                !user.chars().chain(token.chars()).any(char::is_control)
+                mailo_sasl::check_token(user, token)
             }
-        };
-        if !clean {
-            return Err(Error::Unsupported("control characters in credentials"));
         }
+        .map_err(sasl_error)?;
         match cred {
             Credentials::OAuthBearer { user, token } | Credentials::OAuth2 { user, token }
                 if m.oauth_bearer && (!m.xoauth2 || matches!(cred, Credentials::OAuthBearer { .. })) =>
             {
-                proto::auth_oauth_bearer(&mut self.out, user, token, &mut self.scratch);
+                proto::auth_oauth_bearer(&mut self.out, user, token, &mut self.scratch).map_err(sasl_error)?;
                 match self.send_secret("AUTH", 235).await {
                     // An error challenge, to be answered with ^A (RFC 7628
                     // §3.2.3) before the final reply.
@@ -579,7 +577,7 @@ impl Client {
                 if !m.xoauth2 {
                     return Err(Error::Unsupported("AUTH XOAUTH2 or OAUTHBEARER"));
                 }
-                proto::auth_xoauth2(&mut self.out, user, token, &mut self.scratch);
+                proto::auth_xoauth2(&mut self.out, user, token, &mut self.scratch).map_err(sasl_error)?;
                 match self.send_secret("AUTH", 235).await {
                     // An error challenge: an empty line ends the exchange
                     // and fetches the final (failure) reply.
@@ -588,7 +586,7 @@ impl Client {
                 }
             }
             Credentials::Password { user, pass } if m.plain => {
-                proto::auth_plain(&mut self.out, user, pass, &mut self.scratch);
+                proto::auth_plain(&mut self.out, user, pass, &mut self.scratch).map_err(sasl_error)?;
                 self.send_secret("AUTH", 235).await
             }
             Credentials::Password { user, pass } if m.login => {
@@ -909,4 +907,9 @@ fn recipient(sent: &mut Sent, to: &str, r: &Reply<'_>) {
 
 fn rejected(step: &'static str, r: &Reply<'_>) -> Error {
     Error::Rejected { step, code: r.code, enhanced: r.enhanced, text: r.text.to_owned() }
+}
+
+/// Credentials that cannot be sent as given.
+fn sasl_error(_: mailo_sasl::Error) -> Error {
+    Error::Unsupported("control characters in credentials")
 }

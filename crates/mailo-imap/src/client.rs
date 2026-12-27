@@ -597,7 +597,7 @@ impl Client {
             let Some(cred) = &cfg.credentials else {
                 return Err(Error::Unsupported("anonymous sessions (set credentials)"));
             };
-            if !c.tls && !cfg.allow_plaintext_auth {
+            if mailo_sasl::require_tls(c.tls, cfg.allow_plaintext_auth).is_err() {
                 return Err(Error::Unsupported("login without TLS (set allow_plaintext_auth to permit it)"));
             }
             c.login(cred).await?;
@@ -854,16 +854,14 @@ impl Client {
     }
 
     async fn login(&mut self, cred: &Credentials) -> Result<(), Error> {
-        // These would end a field of the SASL message early.
-        let clean = match cred {
-            Credentials::Password { user, pass } => !user.contains('\0') && !pass.contains('\0'),
+        // A separator inside a field would end it early.
+        match cred {
+            Credentials::Password { user, pass } => mailo_sasl::check_password(user, pass),
             Credentials::XOAuth2 { user, token } | Credentials::OAuthBearer { user, token } => {
-                !user.chars().chain(token.chars()).any(char::is_control)
+                mailo_sasl::check_token(user, token)
             }
-        };
-        if !clean {
-            return Err(Error::Unsupported("control characters in credentials"));
         }
+        .map_err(|_| Error::Unsupported("control characters in credentials"))?;
         // Whatever the server says with its OK replaces what it said before.
         self.st.caps_seen = false;
         let r = match cred {
@@ -872,10 +870,7 @@ impl Client {
                     return Err(Error::Unsupported("a login method (LOGINDISABLED and no AUTH=PLAIN)"));
                 }
                 self.scratch.clear();
-                self.scratch.push(0);
-                self.scratch.extend_from_slice(user.as_bytes());
-                self.scratch.push(0);
-                self.scratch.extend_from_slice(pass.as_bytes());
+                self.sasl_message(|m| mailo_sasl::plain("", user, pass, m))?;
                 self.authenticate(b"PLAIN").await
             }
             Credentials::Password { user, pass } => {
@@ -885,7 +880,7 @@ impl Client {
                 self.cmd.push(b' ');
                 self.string(pass.as_bytes());
                 let r = self.run("LOGIN", &mut |_| Ok(())).await;
-                mailo_smtp::proto::wipe(&mut self.cmd);
+                mailo_sasl::wipe(&mut self.cmd);
                 r
             }
             Credentials::XOAuth2 { user, token } => {
@@ -893,11 +888,7 @@ impl Client {
                     return Err(Error::Unsupported("AUTH=XOAUTH2"));
                 }
                 self.scratch.clear();
-                self.scratch.extend_from_slice(b"user=");
-                self.scratch.extend_from_slice(user.as_bytes());
-                self.scratch.extend_from_slice(b"\x01auth=Bearer ");
-                self.scratch.extend_from_slice(token.as_bytes());
-                self.scratch.extend_from_slice(b"\x01\x01");
+                self.sasl_message(|m| mailo_sasl::xoauth2(user, token, m))?;
                 self.authenticate(b"XOAUTH2").await
             }
             Credentials::OAuthBearer { user, token } => {
@@ -905,28 +896,26 @@ impl Client {
                     return Err(Error::Unsupported("AUTH=OAUTHBEARER"));
                 }
                 self.scratch.clear();
-                self.scratch.extend_from_slice(b"n,a=");
-                // RFC 7628 §3.1: `,` and `=` in the name are escaped.
-                for c in user.bytes() {
-                    match c {
-                        b',' => self.scratch.extend_from_slice(b"=2C"),
-                        b'=' => self.scratch.extend_from_slice(b"=3D"),
-                        _ => self.scratch.push(c),
-                    }
-                }
-                self.scratch.extend_from_slice(b",\x01auth=Bearer ");
-                self.scratch.extend_from_slice(token.as_bytes());
-                self.scratch.extend_from_slice(b"\x01\x01");
+                self.sasl_message(|m| mailo_sasl::oauth_bearer(user, token, m))?;
                 self.authenticate(b"OAUTHBEARER").await
             }
         };
-        mailo_smtp::proto::wipe(&mut self.scratch);
+        mailo_sasl::wipe(&mut self.scratch);
         r?;
         // Capabilities often change after login; ask unless the OK said.
         if !self.st.caps_seen {
             self.capability().await?;
         }
         Ok(())
+    }
+
+    /// Build a SASL message in `scratch`, wiping it if that fails.
+    fn sasl_message(&mut self, build: impl FnOnce(&mut Vec<u8>) -> Result<(), mailo_sasl::Error>) -> Result<(), Error> {
+        let r = build(&mut self.scratch);
+        if r.is_err() {
+            mailo_sasl::wipe(&mut self.scratch);
+        }
+        r.map_err(|_| Error::Unsupported("control characters in credentials"))
     }
 
     /// `AUTHENTICATE mech` with the initial response in `scratch`. A
@@ -951,7 +940,7 @@ impl Client {
             mailo_codec::base64_encode(&self.scratch, &mut self.cmd);
         }
         let r = self.sasl("AUTHENTICATE").await;
-        mailo_smtp::proto::wipe(&mut self.cmd);
+        mailo_sasl::wipe(&mut self.cmd);
         r
     }
 

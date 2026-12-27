@@ -91,6 +91,7 @@ cfg.tls = Some(kinetio_http_tls::ClientConfig::from_rustls(rustls));
 | `mailo-addr` | RFC 5322 address parsing, lists, groups and folding. `no_std` |
 | `mailo-mime` | Renders messages (text, HTML, inline images, attachments) and parses them back |
 | `mailo-dkim` | DKIM signing and verification, RSA-SHA256 and Ed25519-SHA256 |
+| `mailo-sasl` | SASL from both ends: PLAIN, LOGIN, XOAUTH2 and OAUTHBEARER messages built for clients and read for servers, the OAuth error reply, and the rule that credentials only travel over TLS. SMTP, IMAP and POP3 all sign in through it. `no_std` |
 | `mailo-pop3` | POP3 client: STLS or implicit TLS, USER/PASS and AUTH (PLAIN, XOAUTH2, OAUTHBEARER), STAT, LIST, UIDL, RETR, TOP, DELE, RSET, with pipelined RETR and DELE batches |
 | `mailo-smtp` | SMTP client (STARTTLS, AUTH, PIPELINING, BDAT, per-core pool) and SMTP server (submission or receiving: STARTTLS and implicit TLS, AUTH PLAIN/LOGIN, PIPELINING, CHUNKING, limits on everything) |
 | `mailo-imap` | IMAP client: STARTTLS or implicit TLS, LOGIN and AUTHENTICATE (PLAIN, XOAUTH2, OAUTHBEARER), SELECT, UID SEARCH/FETCH/STORE/COPY/MOVE/EXPUNGE, APPEND, LIST, IDLE |
@@ -109,9 +110,6 @@ cfg.tls = Some(kinetio_http_tls::ClientConfig::from_rustls(rustls));
 | `mailo-observe` | Tracing and metrics hooks for sending and receiving, and built-in counters and histograms. Sees counts only, never addresses or content |
 | `mailo-test` | For tests: a recording sender, an inbox in memory, fake SMTP, IMAP, POP3 and HTTP servers, and the conformance suite every mailo sender passes |
 | `mailo` | Re-exports the core crates and the clients. SMTP, IMAP, POP3 and the sending and receiving layers sit behind the `smtp`, `imap`, `pop3`, `send` and `receive` features, on by default; the provider senders (SendGrid, Mailgun, Postmark, SES) behind `providers`, the domain checks behind `health` and the metrics hooks behind `observe`, off by default. `bounce`, `webhook`, `template`, `compose` (with `compose-url` and `compose-s3`), `html` and `url` add the crates of those names, off by default |
-
-`mailo-sasl` is a placeholder for a later phase and is not published; its
-doc comment gives its scope.
 
 Outside dependencies: `aws-lc-rs` for RSA, Ed25519, SHA-256 and random
 numbers, and, for everything that uses the network, the kinetio runtime and `kinetio-http-tls`

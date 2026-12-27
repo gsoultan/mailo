@@ -9,7 +9,7 @@ use kinetio::io::{AsyncRead, AsyncWrite, BufStream, PollStream, RingStream};
 use kinetio::net::TcpStream;
 use kinetio::time::timeout;
 use kinetio_http_tls::{ClientConfig, Connection};
-use mailo_smtp::proto::wipe;
+use mailo_sasl::wipe;
 use mailo_smtp::tls::TlsStream;
 
 use crate::proto::{self, Capabilities, Decoder};
@@ -413,7 +413,7 @@ impl Client {
                 c.stls(tc, &cfg.host).await?;
             }
         }
-        if !c.tls && !cfg.allow_plaintext_auth {
+        if mailo_sasl::require_tls(c.tls, cfg.allow_plaintext_auth).is_err() {
             return Err(Error::Unsupported("login without TLS (set allow_plaintext_auth to permit it)"));
         }
         c.login(&cfg.credentials).await?;
@@ -594,24 +594,19 @@ impl Client {
     }
 
     async fn login(&mut self, cred: &Credentials) -> Result<(), Error> {
-        // These would end a field of the SASL message early.
-        let clean = match cred {
-            Credentials::Password { user, pass } => !user.contains('\0') && !pass.contains('\0'),
+        // A separator inside a field would end it early.
+        match cred {
+            Credentials::Password { user, pass } => mailo_sasl::check_password(user, pass),
             Credentials::XOAuth2 { user, token } | Credentials::OAuthBearer { user, token } => {
-                !user.chars().chain(token.chars()).any(char::is_control)
+                mailo_sasl::check_token(user, token)
             }
-        };
-        if !clean {
-            return Err(Error::Unsupported("control characters in credentials"));
         }
+        .map_err(|_| Error::Unsupported("control characters in credentials"))?;
         let known = self.caps_seen;
         self.scratch.clear();
         let r = match cred {
             Credentials::Password { user, pass } if self.caps.sasl_plain => {
-                self.scratch.push(0);
-                self.scratch.extend_from_slice(user.as_bytes());
-                self.scratch.push(0);
-                self.scratch.extend_from_slice(pass.as_bytes());
+                self.sasl_message(|m| mailo_sasl::plain("", user, pass, m))?;
                 self.auth(b"PLAIN").await
             }
             Credentials::Password { user, pass } => {
@@ -624,35 +619,29 @@ impl Client {
                 if known && !self.caps.sasl_xoauth2 {
                     return Err(Error::Unsupported("SASL XOAUTH2"));
                 }
-                self.scratch.extend_from_slice(b"user=");
-                self.scratch.extend_from_slice(user.as_bytes());
-                self.scratch.extend_from_slice(b"\x01auth=Bearer ");
-                self.scratch.extend_from_slice(token.as_bytes());
-                self.scratch.extend_from_slice(b"\x01\x01");
+                self.sasl_message(|m| mailo_sasl::xoauth2(user, token, m))?;
                 self.auth(b"XOAUTH2").await
             }
             Credentials::OAuthBearer { user, token } => {
                 if known && !self.caps.sasl_oauthbearer {
                     return Err(Error::Unsupported("SASL OAUTHBEARER"));
                 }
-                self.scratch.extend_from_slice(b"n,a=");
-                // RFC 7628 §3.1: `,` and `=` in the name are escaped.
-                for c in user.bytes() {
-                    match c {
-                        b',' => self.scratch.extend_from_slice(b"=2C"),
-                        b'=' => self.scratch.extend_from_slice(b"=3D"),
-                        _ => self.scratch.push(c),
-                    }
-                }
-                self.scratch.extend_from_slice(b",\x01auth=Bearer ");
-                self.scratch.extend_from_slice(token.as_bytes());
-                self.scratch.extend_from_slice(b"\x01\x01");
+                self.sasl_message(|m| mailo_sasl::oauth_bearer(user, token, m))?;
                 self.auth(b"OAUTHBEARER").await
             }
         };
         wipe(&mut self.scratch);
         wipe(&mut self.cmd);
         r
+    }
+
+    /// Build a SASL message in `scratch`, wiping it if that fails.
+    fn sasl_message(&mut self, build: impl FnOnce(&mut Vec<u8>) -> Result<(), mailo_sasl::Error>) -> Result<(), Error> {
+        let r = build(&mut self.scratch);
+        if r.is_err() {
+            wipe(&mut self.scratch);
+        }
+        r.map_err(|_| Error::Unsupported("control characters in credentials"))
     }
 
     async fn user_pass(&mut self, user: &str, pass: &str) -> Result<(), Error> {
