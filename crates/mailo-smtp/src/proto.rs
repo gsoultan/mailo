@@ -386,12 +386,29 @@ fn auth_line(
 }
 
 /// `AUTH PLAIN <base64(\0user\0pass)>`, built in `scratch`.
-pub fn auth_plain(out: &mut Vec<u8>, user: &str, pass: &str, scratch: &mut Vec<u8>) -> Result<(), mailo_sasl::Error> {
+/// Writes nothing if a field holds a separator; [`try_auth_plain`] says so.
+pub fn auth_plain(out: &mut Vec<u8>, user: &str, pass: &str, scratch: &mut Vec<u8>) {
+    let _ = try_auth_plain(out, user, pass, scratch);
+}
+
+/// [`auth_plain`], refusing a field that holds a separator.
+pub fn try_auth_plain(
+    out: &mut Vec<u8>,
+    user: &str,
+    pass: &str,
+    scratch: &mut Vec<u8>,
+) -> Result<(), mailo_sasl::Error> {
     auth_line(out, b"PLAIN", scratch, |m| mailo_sasl::plain("", user, pass, m))
 }
 
 /// `AUTH XOAUTH2 <base64(user=..^Aauth=Bearer ..^A^A)>`.
-pub fn auth_xoauth2(
+/// Writes nothing if a field holds a separator; [`try_auth_xoauth2`] says so.
+pub fn auth_xoauth2(out: &mut Vec<u8>, user: &str, token: &str, scratch: &mut Vec<u8>) {
+    let _ = try_auth_xoauth2(out, user, token, scratch);
+}
+
+/// [`auth_xoauth2`], refusing a field that holds a separator.
+pub fn try_auth_xoauth2(
     out: &mut Vec<u8>,
     user: &str,
     token: &str,
@@ -401,7 +418,13 @@ pub fn auth_xoauth2(
 }
 
 /// `AUTH OAUTHBEARER <base64(n,a=..,^Aauth=Bearer ..^A^A)>` (RFC 7628).
-pub fn auth_oauth_bearer(
+/// Writes nothing if a field holds a separator; [`try_auth_oauth_bearer`] says so.
+pub fn auth_oauth_bearer(out: &mut Vec<u8>, user: &str, token: &str, scratch: &mut Vec<u8>) {
+    let _ = try_auth_oauth_bearer(out, user, token, scratch);
+}
+
+/// [`auth_oauth_bearer`], refusing a field that holds a separator.
+pub fn try_auth_oauth_bearer(
     out: &mut Vec<u8>,
     user: &str,
     token: &str,
@@ -561,7 +584,7 @@ mod tests {
         );
 
         let (mut out, mut s) = (Vec::new(), Vec::new());
-        auth_plain(&mut out, "user", "pass", &mut s).unwrap();
+        auth_plain(&mut out, "user", "pass", &mut s);
         assert_eq!(out, b"AUTH PLAIN AHVzZXIAcGFzcw==\r\n");
         assert!(s.is_empty());
     }
