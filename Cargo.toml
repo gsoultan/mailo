@@ -45,7 +45,9 @@ mailo-sasl = { path = "crates/mailo-sasl", version = "0.1.2" }
 # versions could leave some open.
 kinetio = { version = "0.3.3", default-features = false }
 # Sans-I/O rustls wrapper (rustls + aws-lc-rs: the one allowed crypto stack).
-kinetio-http-tls = "0.1"
+# Its `ClientConfig` is in mailo's API and what mailo uses did not change in
+# 0.2, so either will do: a program that also uses kinetio-http has one copy.
+kinetio-http-tls = ">=0.1, <0.3"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
