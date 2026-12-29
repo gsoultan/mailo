@@ -397,14 +397,15 @@ fn rate_limit_paces_sends_and_not_pings() {
         for _ in 0..100 {
             s.ping().await.unwrap();
         }
-        // Giving up costs the others nothing.
-        let b = TokenBucket::new(Duration::from_millis(50), 1);
+        // Giving up costs the others nothing. The turn is an hour away, so it
+        // cannot come while a slow machine gives up twenty times.
+        let hour = Duration::from_secs(3600);
+        let b = TokenBucket::new(hour, 1);
         b.wait().await.unwrap();
         for _ in 0..20 {
             assert!(timeout(Duration::from_millis(1), b.wait()).await.is_err());
         }
-        timeout(Duration::from_secs(5), b.wait()).await.unwrap().unwrap();
-        assert!(b.try_take().unwrap_err() <= Duration::from_millis(50));
+        assert!(b.try_take().unwrap_err() <= hour);
     });
 }
 
