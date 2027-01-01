@@ -6,7 +6,7 @@ members = ["crates/*"]
 exclude = ["bench"]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0"
@@ -19,28 +19,28 @@ categories = ["email", "network-programming"]
 # cryptography, the same one kinetio-http already depends on.
 [workspace.dependencies]
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
-mailo-codec = { path = "crates/mailo-codec", version = "0.1.2" }
-mailo-time = { path = "crates/mailo-time", version = "0.1.2" }
-mailo-addr = { path = "crates/mailo-addr", version = "0.1.2" }
-mailo-mime = { path = "crates/mailo-mime", version = "0.1.2" }
-mailo-dkim = { path = "crates/mailo-dkim", version = "0.1.2" }
-mailo-smtp = { path = "crates/mailo-smtp", version = "0.1.2" }
-mailo-imap = { path = "crates/mailo-imap", version = "0.1.2" }
-mailo-pop3 = { path = "crates/mailo-pop3", version = "0.1.2" }
-mailo-http = { path = "crates/mailo-http", version = "0.1.2" }
-mailo-providers = { path = "crates/mailo-providers", version = "0.1.2" }
-mailo-aws = { path = "crates/mailo-aws", version = "0.1.2" }
-mailo-url = { path = "crates/mailo-url", version = "0.1.2" }
-mailo-html = { path = "crates/mailo-html", version = "0.1.2" }
-mailo-bounce = { path = "crates/mailo-bounce", version = "0.1.2" }
-mailo-webhook = { path = "crates/mailo-webhook", version = "0.1.2" }
-mailo-template = { path = "crates/mailo-template", version = "0.1.2" }
-mailo-send = { path = "crates/mailo-send", version = "0.1.2" }
-mailo-compose = { path = "crates/mailo-compose", version = "0.1.2" }
-mailo-receive = { path = "crates/mailo-receive", version = "0.1.2" }
-mailo-health = { path = "crates/mailo-health", version = "0.1.2" }
-mailo-observe = { path = "crates/mailo-observe", version = "0.1.2" }
-mailo-sasl = { path = "crates/mailo-sasl", version = "0.1.2" }
+mailo-codec = { path = "crates/mailo-codec", version = "0.1.3" }
+mailo-time = { path = "crates/mailo-time", version = "0.1.3" }
+mailo-addr = { path = "crates/mailo-addr", version = "0.1.3" }
+mailo-mime = { path = "crates/mailo-mime", version = "0.1.3" }
+mailo-dkim = { path = "crates/mailo-dkim", version = "0.1.3" }
+mailo-smtp = { path = "crates/mailo-smtp", version = "0.1.3" }
+mailo-imap = { path = "crates/mailo-imap", version = "0.1.3" }
+mailo-pop3 = { path = "crates/mailo-pop3", version = "0.1.3" }
+mailo-http = { path = "crates/mailo-http", version = "0.1.3" }
+mailo-providers = { path = "crates/mailo-providers", version = "0.1.3" }
+mailo-aws = { path = "crates/mailo-aws", version = "0.1.3" }
+mailo-url = { path = "crates/mailo-url", version = "0.1.3" }
+mailo-html = { path = "crates/mailo-html", version = "0.1.3" }
+mailo-bounce = { path = "crates/mailo-bounce", version = "0.1.3" }
+mailo-webhook = { path = "crates/mailo-webhook", version = "0.1.3" }
+mailo-template = { path = "crates/mailo-template", version = "0.1.3" }
+mailo-send = { path = "crates/mailo-send", version = "0.1.3" }
+mailo-compose = { path = "crates/mailo-compose", version = "0.1.3" }
+mailo-receive = { path = "crates/mailo-receive", version = "0.1.3" }
+mailo-health = { path = "crates/mailo-health", version = "0.1.3" }
+mailo-observe = { path = "crates/mailo-observe", version = "0.1.3" }
+mailo-sasl = { path = "crates/mailo-sasl", version = "0.1.3" }
 # The runtime. 0.3.3 closes every socket when `block_on` ends; earlier
 # versions could leave some open.
 kinetio = { version = "0.3.3", default-features = false }
